@@ -1,6 +1,7 @@
 -- Owera: Auto Block, built from two sources. The markers the game puts into a fighter's character while it acts (the
 -- KittyWare hub), and the animation lists (Auto Tech). Each can be switched on or off on its own.
--- v0.3.3 — detach cleanup: per-enemy connection disconnects, Enemies.byModel clear, idempotency guard.
+-- v0.3.4 — window starts visible (was hidden behind RightShift toggle), enemy connection cleanup in detach,
+-- idempotency guard, clean ending.
 
 -- Check for table that is shared between executions.
 if not shared then
@@ -16,18 +17,15 @@ if shared.Owera then
 end
 
 -- Constants.
-local VERSION = "0.3.3"
+local VERSION = "0.3.4"
 local CONFIG_FOLDER = "owera"
 local CONFIG_FILE = CONFIG_FOLDER .. "/config.json"
 local BLOCK_KEY = Enum.KeyCode.F
 
--- The gap between two M1s, how long a click is held, and how long block waits to come back after an M1.
 local M1_GAP = 0.12
 local M1_HOLD = 0.06
 local M1_RESUME = 0.26
 
--- Markers: how far a barrage reaches, how far past that it lasts, when its slow has to show, the longest it is held,
--- how far a dash is predicted and how long a predicted dash is blocked.
 local BARRAGE_RANGE = 18
 local BARRAGE_LEAVE = 5
 local BARRAGE_GRACE = 0.1
@@ -36,41 +34,30 @@ local FAR_DASH_RANGE = 28
 local DASH_HOLD = 0.35
 local RENEW = 0.2
 
--- An M1 after a block is tried this long, and an enemy is faced this long for it.
 local AFTER_WINDOW = 0.45
 local FACE_FOR = 0.15
 
--- Animations: how long each kind of move is blocked, and how squarely we have to face the enemy.
 local SWING_HOLD = 0.6
 local SHORT_HOLD = 0.35
 local LONG_HOLD = 1.1
 local FACING_DOT = 0.6
 
--- Shove M1 and Consecutive Block both look at enemies inside this tested range.
 local MOVE_RANGE = 10
 
--- The animation of a shove, and of a set of consecutive punches.
 local SHOVE_IDS = { [10471336737] = true }
 local CONSEC_IDS = { [10466974800] = true }
 
--- The same enemy is answered once per shove, and a shove M1 that a click just turned down is retried this long.
 local SHOVE_COOLDOWN = 0.6
 local SHOVE_RETRY = 0.25
 
--- A consecutive block is renewed every frame with this deadline, so it ends the frame the punches do. An enemy
--- this far past the range has left.
 local CONSEC_RENEW = 0.2
 local CONSEC_LEAVE = 6
 
--- Who counts as aiming at us: the angle between the way an enemy faces and the way to us, widened by how big our
--- body looks from where they stand, and never wider than AIM_MAX. Inside CLOSE_ANY any facing counts.
 local AIM_ANGLE = math.rad(70)
 local AIM_MAX = math.rad(115)
 local HITBOX_HALF = 2.5
 local CLOSE_ANY = 5
 
--- Animation ids of plain swings, short moves and heavier moves.
--- Moves Auto Block never answers by animation: Saitama's Normal Punch and Uppercut.
 local IGNORE_IDS = {
 	[10468665991] = true,
 	[10503381238] = true,
@@ -168,19 +155,15 @@ local LONG_IDS = {
 	[77509627104305] = true,
 }
 
--- The two animations of a side dash, for Dash predict and Side Dash M1. Only these start an M1 by animation: running,
--- strafing and walking up never do.
 local SIDE_IDS = {
 	[10480793962] = true,
 	[10480796021] = true,
 }
 
--- The back dash animation, for BDC M1.
 local BACK_IDS = {
 	[10491993682] = true,
 }
 
--- What the game puts into a fighter's character, by name, while the fighter does something.
 local function setOf(names)
 	local set = {}
 	for _, name in ipairs(names) do
@@ -190,7 +173,6 @@ local function setOf(names)
 	return set
 end
 
--- Moves an M1 interrupts.
 local INTERRUPT_MOVES = setOf({
 	"Shove", "Normal Punch", "Uppercut", "Flowing Water", "Lethal Whirlwind Stream", "Hunter's Grasp", "Doom Dive",
 	"Crowd Buster", "Hammer Heel", "Binding Cloth", "Jet Dive", "Blitz Shot", "Ignition Burst", "Flash Strike",
@@ -202,13 +184,10 @@ local INTERRUPT_MOVES = setOf({
 local BARRAGE_MOVES = setOf({ "Consecutive Punches", "Machine Gun Blows", "Bullet Barrage" })
 local DASH_FLAGS = setOf({ "dodgevelocity", "InDash", "SideDash" })
 
--- Nothing is answered while we are in one of these states, while the enemy is in one of those, and no M1 goes out
--- at an enemy in one of the last.
 local IGNORE_LOCAL = setOf({ "Counter", "HunterCounter", "DoingEmote", "CancelEmote", "CancelEmote2", "BeingLaunched", "Ragdoll", "Freeze", "BarrageBind" })
 local IGNORE_ENEMY = setOf({ "DoingEmote", "CancelEmote", "CancelEmote2", "BeingLaunched", "Freeze" })
 local IGNORE_M1 = setOf({ "Counter", "AbsoluteImmortal", "AtomicCounter", "HunterCounter", "UpFrames", "Ragdoll", "ForceField", "CanBringUp" })
 
--- The kind of marker a name is.
 local STATUS_KIND = { M1ing = "M1", NoBlock = "NOBLOCK" }
 for name in pairs(INTERRUPT_MOVES) do
 	STATUS_KIND[name] = "INTERRUPT"
@@ -222,15 +201,11 @@ for name in pairs(DASH_FLAGS) do
 	STATUS_KIND[name] = "DASH"
 end
 
--- Side dash M1. A dash is answered while its animation is this young (wider close up: a close dash is never
--- "missed"), the same enemy is answered once per dash, and a far dash only counts when the enemy faces toward us.
 local SIDE_START_WINDOW = 0.2
 local SIDE_CLOSE_WINDOW = 0.4
 local SIDE_COOLDOWN = 0.3
 local SIDE_AIM_DOT = 0.2
 
--- A dash also shows in how the enemy moves: the speed across the ground leaps within a frame or two, sideways against
--- the way the enemy faces. Close up the bar is lower, and for a moment after a dash marker it is lower still.
 local FLAT = Vector3.new(1, 0, 1)
 local SIDE_BURST_SPEED = 34
 local SIDE_BURST_JUMP = 22
@@ -241,39 +216,28 @@ local SIDE_KEEN_JUMP = 12
 local SIDE_MARK_KEEN = 0.2
 local SIDE_SIDEWAYS = 0.7
 
--- A hit's knockback is speed too: nothing is read as a dash this long after the enemy lost health. A dash already
--- carrying the enemy away from us faster than SIDE_AWAY_SPEED is not coming at us.
 local SIDE_HURT_QUIET = 0.6
 local SIDE_AWAY_SPEED = 8
 
--- A dash is judged where it will be this far ahead, with this much slack around a range, and the enemies this far
--- past the ranges are still watched.
 local SIDE_LOOKAHEAD = 0.1
 local SIDE_CLOSE_SLACK = 4
 local SIDE_REACH_SLACK = 10
 
--- An M1 the gap turned down is retried this long (longer close up), a click is held this long, and we turn this many
--- seconds ahead of a dasher, never further than SIDE_LEAD_CAP studs.
 local SIDE_RETRY = 0.25
 local SIDE_CLOSE_RETRY = 0.4
 local SIDE_HOLD = 0.04
 local SIDE_LEAD = 0.1
 local SIDE_LEAD_CAP = 3
 
--- Close enemies have their animations listed this often, and a dash not yet answerable is kept in sight this long.
 local SIDE_SCAN = 0.05
 local SIDE_TRACK_LIFE = 0.5
 
--- An enemy holding one of these is not M1'd by a side dash answer.
 local SIDE_NO_M1 = setOf({ "Counter", "AtomicCounter", "HunterCounter" })
 
--- ART — the JPEG behind the window. Stub kept short here. Replace `bg` with the base64 block from the
--- original file to restore the background picture; runs either way.
 local ART = {
 	bg = "",
 }
 
--- Services.
 local playersService = game:GetService("Players")
 local runService = game:GetService("RunService")
 local userInputService = game:GetService("UserInputService")
@@ -282,13 +246,10 @@ local tweenService = game:GetService("TweenService")
 local statsService = game:GetService("Stats")
 local coreGui = game:GetService("CoreGui")
 
--- State.
 local localPlayer = playersService.LocalPlayer
 local connections = {}
 local M1 = { nextAt = 0, sentAt = 0, lastEnemy = nil, lastEnemyAt = 0 }
--- Generation counter: bumped on detach, so delayed tasks from the old run no-op.
 local generation = 0
--- Idempotency guard for detach: a second call is a no-op.
 local detached = false
 
 local Settings = {
@@ -322,7 +283,6 @@ local Settings = {
 	keyBdcM1 = "None",
 }
 
--- What a reset goes back to, and the range of every number.
 local DEFAULTS = {}
 for key, value in pairs(Settings) do
 	DEFAULTS[key] = value
@@ -342,20 +302,14 @@ local RANGES = {
 	farDelay = { 0, 300 },
 }
 
--- This session.
 local Stats = { blocks = 0, afters = 0, interrupts = 0, shoves = 0, consecs = 0, sideM1 = 0, bdc = 0, bdcLast = "none yet", sideLag = "none yet", last = "nothing yet", lastAt = nil }
 
----Keep a connection so detach can let go of it.
----@param signal RBXScriptSignal
----@param callback function
----@return RBXScriptConnection
 local function connect(signal, callback)
 	local connection = signal:Connect(callback)
 	table.insert(connections, connection)
 	return connection
 end
 
--- Delay wrapper: capture generation at schedule time; skip the callback if detach bumped it.
 local function trackDelay(seconds, callback)
 	local gen = generation
 	task.delay(seconds, function()
@@ -366,12 +320,6 @@ local function trackDelay(seconds, callback)
 	end)
 end
 
--- Config.
-
----Write a file without ever leaving it half written: to a copy first, read back, then swapped in.
----@param path string
----@param text string
----@return boolean
 local function writeSafe(path, text)
 	local temp = path .. ".tmp"
 	return (pcall(function()
@@ -387,9 +335,6 @@ local function writeSafe(path, text)
 	end))
 end
 
----Whether a key setting names a real key, or None.
----@param name any
----@return boolean
 local function validKey(name)
 	if name == "None" then
 		return true
@@ -408,7 +353,6 @@ end
 
 local Config = { lastText = nil, queued = false }
 
----Load the saved settings over the defaults. A value of the wrong type or outside its range is skipped.
 function Config.load()
 	if not (isfile and readfile) then
 		return
@@ -446,7 +390,6 @@ function Config.load()
 	end
 end
 
----Write the settings, only when they changed.
 function Config.save()
 	if not writefile then
 		return
@@ -464,7 +407,6 @@ function Config.save()
 	end)
 end
 
----Save a moment from now, so a dragged slider writes once.
 function Config.queueSave()
 	if Config.queued then
 		return
@@ -477,21 +419,14 @@ function Config.queueSave()
 	end)
 end
 
--- Input.
-
 local PRESS = { Goal = "KeyPress", Key = BLOCK_KEY }
 local RELEASE = { Goal = "KeyRelease", Key = BLOCK_KEY }
 
----The remote the game listens to, on our own character.
----@return RemoteEvent?
 local function getCommunicate()
 	local character = localPlayer.Character
 	return character and character:FindFirstChild("Communicate")
 end
 
----Fire the remote.
----@param payload table
----@return boolean
 local function send(payload)
 	local communicate = getCommunicate()
 	if not communicate then
@@ -502,8 +437,6 @@ local function send(payload)
 	return true
 end
 
----Where we stand, or nil while there is no character.
----@return Vector3?
 local function getSelf()
 	local character = localPlayer.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -517,8 +450,6 @@ local DOWN_STATES = {
 	[Enum.HumanoidStateType.Dead] = true,
 }
 
----Whether we are knocked down or dead, and so cannot act.
----@return boolean
 local function selfDown()
 	local character = localPlayer.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
@@ -530,11 +461,8 @@ local function selfDown()
 	return ok and DOWN_STATES[state] == true
 end
 
--- Block: every owner holds on its own, and the key stays down until the last owner is done.
 local Block = { holding = false, holds = {}, floors = {}, pausedUntil = 0 }
 
----Press or let go of block to match the holds.
----@param now number
 function Block.update(now)
 	local latest = 0
 	for owner, deadline in pairs(Block.holds) do
@@ -559,11 +487,6 @@ function Block.update(now)
 	end
 end
 
----Hold block for this owner from now. The floor is the least time it stays up.
----@param owner table
----@param seconds number
----@param now number
----@param floor number?
 function Block.hold(owner, seconds, now, floor)
 	Block.holds[owner] = now + seconds
 	Block.floors[owner] = floor and now + floor or nil
@@ -571,19 +494,11 @@ function Block.hold(owner, seconds, now, floor)
 	Block.update(now)
 end
 
----Renew a hold that is renewed every frame.
----@param owner table
----@param seconds number
----@param now number
 function Block.keep(owner, seconds, now)
 	Block.holds[owner] = now + seconds
 	Block.update(now)
 end
 
----Drop one owner's hold. Inside its floor it is only shortened to it; force ends it on the spot.
----@param owner table
----@param now number
----@param force boolean?
 function Block.cut(owner, now, force)
 	if Block.holds[owner] == nil then
 		return
@@ -600,7 +515,6 @@ function Block.cut(owner, now, force)
 	Block.update(now)
 end
 
----Let go of everything.
 function Block.reset()
 	table.clear(Block.holds)
 	table.clear(Block.floors)
@@ -611,7 +525,6 @@ function Block.reset()
 	end
 end
 
--- One M1 per enemy per 20ms. Any feature that wants to fire checks canFireM1 / sendM1 with the record.
 local firedThisFrame = setmetatable({}, { __mode = "k" })
 
 local function canFireM1(record, now)
@@ -624,10 +537,6 @@ local function canFireM1(record, now)
 	return true
 end
 
----Click. Block, if down, is let go of in the same call and comes back after M1_RESUME when it is still wanted.
----@param hold number
----@param record table? Enemy this M1 is aimed at (for the per-enemy lock).
----@return boolean
 local function sendM1(hold, record)
 	local now = os.clock()
 	if now < M1.nextAt or not getCommunicate() or selfDown() then
@@ -652,7 +561,6 @@ local function sendM1(hold, record)
 	end
 
 	send({ Goal = "LeftClick", Mobile = true })
-	-- trackDelay — a detached generation does not fire this release; detach() flushes one instead.
 	trackDelay(hold, function()
 		send({ Goal = "LeftClickRelease", Mobile = true })
 	end)
@@ -660,15 +568,9 @@ local function sendM1(hold, record)
 	return true
 end
 
--- Auto Block.
-
 local AutoBlock = { barrages = {}, afters = {} }
 local Enemies = { byModel = {} }
 
----Whether a model has a child whose name is in the set.
----@param model Instance
----@param set table
----@return boolean
 local function hasChild(model, set)
 	for _, child in ipairs(model:GetChildren()) do
 		if set[child.Name] then
@@ -679,10 +581,6 @@ local function hasChild(model, set)
 	return false
 end
 
----Whether an enemy is coming at us: moving toward us, or looking our way.
----@param root BasePart
----@param myPos Vector3
----@return boolean
 local function movingToward(root, myPos)
 	local toMe = myPos - root.Position
 	if toMe.Magnitude < 0.01 then
@@ -698,9 +596,6 @@ local function movingToward(root, myPos)
 	return root.CFrame.LookVector:Dot(direction) > 0.15
 end
 
----Whether we can answer this enemy at all right now: neither of us is in a state that makes it pointless.
----@param record table
----@return boolean
 local function answerable(record)
 	local character = localPlayer.Character
 	if not character or selfDown() or hasChild(character, IGNORE_LOCAL) then
@@ -710,9 +605,6 @@ local function answerable(record)
 	return record.root.Parent ~= nil and record.humanoid.Health > 0 and not hasChild(record.model, IGNORE_ENEMY)
 end
 
----Whether an M1 can land on this enemy.
----@param record table
----@return boolean
 local function canM1(record)
 	local character = localPlayer.Character
 	if character and character:FindFirstChild("CanBringUp") then
@@ -722,10 +614,6 @@ local function canM1(record)
 	return not hasChild(record.model, IGNORE_M1)
 end
 
----Count one answer.
----@param record table
----@param kind string
----@param how string
 local function noteAnswer(record, kind, how)
 	if kind == "INTERRUPT" then
 		Stats.interrupts += 1
@@ -743,20 +631,13 @@ local function noteAnswer(record, kind, how)
 	Stats.lastAt = os.clock()
 end
 
--- Turning to face the enemy while block is up, since block only covers the front.
 local Face = { target = nil, untilAt = 0, restore = false, lead = 0 }
 
----@return Humanoid?
 local function selfHumanoid()
 	local character = localPlayer.Character
 	return character and character:FindFirstChildOfClass("Humanoid")
 end
 
----Face an enemy for this long.
----@param root BasePart?
----@param seconds number
----@param now number
----@param lead number?
 function Face.start(root, seconds, now, lead)
 	if not Settings.faceAttacker or not root then
 		return
@@ -774,7 +655,6 @@ function Face.start(root, seconds, now, lead)
 	end
 end
 
----Stop facing and let the character turn by itself again.
 function Face.stop()
 	Face.target = nil
 	Face.lead = 0
@@ -788,10 +668,7 @@ function Face.stop()
 	end
 end
 
----Turn toward the enemy this frame.
----@param now number
 function Face.step(now)
-	-- If the toggle is off, stop immediately and hand rotation back.
 	if not Settings.faceAttacker then
 		if Face.restore then
 			Face.stop()
@@ -827,20 +704,12 @@ function Face.step(now)
 	end
 end
 
----Block for a set time, facing the enemy.
----@param record table
----@param seconds number
----@param now number
 local function pulse(record, seconds, now)
 	record.pulseOwner = record.pulseOwner or {}
 	Block.hold(record.pulseOwner, seconds, now, seconds)
 	Face.start(record.root, seconds, now)
 end
 
----Plan an M1 for after a block.
----@param record table
----@param at number
----@param force boolean?
 local function queueAfter(record, at, force)
 	if not Settings.autoM1 and not force then
 		return
@@ -855,8 +724,6 @@ local function queueAfter(record, at, force)
 	end
 end
 
----Send the M1s that follow a block.
----@param now number
 local function stepAfters(now)
 	for record, item in pairs(AutoBlock.afters) do
 		if not record.alive or now >= item.expiresAt or not Settings.autoBlock then
@@ -875,12 +742,6 @@ local function stepAfters(now)
 	end
 end
 
--- Shove M1 and Consecutive Block.
-
----Cosine of the angle between the way an enemy faces and the way to us, flat on the ground.
----@param enemyRoot BasePart
----@param myPos Vector3
----@return number
 local function aimDot(enemyRoot, myPos)
 	local toMe = myPos - enemyRoot.Position
 	local flat = Vector3.new(toMe.X, 0, toMe.Z)
@@ -893,11 +754,6 @@ local function aimDot(enemyRoot, myPos)
 	return math.clamp(lookFlat.Unit:Dot(flat.Unit), -1, 1)
 end
 
----Whether an enemy at this distance is aimed at us.
----@param enemyRoot BasePart
----@param myPos Vector3
----@param distance number
----@return boolean
 local function isAimedAt(enemyRoot, myPos, distance)
 	if distance <= CLOSE_ANY then
 		return true
@@ -911,10 +767,6 @@ local Moves = {}
 local Shove = { list = {} }
 local Consec = { list = {} }
 
----Send the M1 for a shove and note it.
----@param record table
----@param delay number Milliseconds waited.
----@return boolean
 local function answerShove(record, delay)
 	if not canM1(record) then
 		return true
@@ -929,11 +781,6 @@ local function answerShove(record, delay)
 	return true
 end
 
----A shove has just begun inside the range and aimed at us: M1 when the delay is up.
----@param record table
----@param track AnimationTrack
----@param myPos Vector3
----@param now number
 local function startShove(record, track, myPos, now)
 	if record.shoveAt and now - record.shoveAt < SHOVE_COOLDOWN then
 		return
@@ -950,8 +797,6 @@ local function startShove(record, track, myPos, now)
 	table.insert(Shove.list, { record = record, track = track, delay = delay, dueAt = dueAt, expiresAt = dueAt + SHOVE_RETRY })
 end
 
----Send the shove answers whose delay is up.
----@param now number
 local function processShove(now)
 	for index = #Shove.list, 1, -1 do
 		local item = Shove.list[index]
@@ -965,11 +810,6 @@ local function processShove(now)
 	end
 end
 
----One set of consecutive punches.
----@param entry table
----@param now number
----@param myPos Vector3
----@return boolean done
 local function stepConsec(entry, now, myPos)
 	local record, track = entry.record, entry.track
 	if entry.over or not record.alive or not Settings.consecBlock or not answerable(record) then
@@ -1005,11 +845,6 @@ local function stepConsec(entry, now, myPos)
 	return false
 end
 
----A set of consecutive punches has begun.
----@param record table
----@param track AnimationTrack
----@param myPos Vector3
----@param now number
 local function startConsec(record, track, myPos, now)
 	if math.random(100) > math.clamp(Settings.consecChance, 0, 100) then
 		return
@@ -1030,9 +865,6 @@ local function startConsec(record, track, myPos, now)
 	end)
 end
 
----One frame of both moves.
----@param now number
----@param myPos Vector3?
 function Moves.step(now, myPos)
 	local punches = Consec.list
 	for index = #punches, 1, -1 do
@@ -1050,11 +882,6 @@ function Moves.step(now, myPos)
 	end
 end
 
----An animation of an enemy has started: begin the move it is, when that move is switched on.
----@param record table
----@param track AnimationTrack
----@param id number
----@return boolean ownsIt
 function Moves.onTrack(record, track, id)
 	local isShove = Settings.shoveM1 and SHOVE_IDS[id] == true
 	local isConsec = Settings.consecBlock and CONSEC_IDS[id] == true
@@ -1077,7 +904,6 @@ function Moves.onTrack(record, track, id)
 	return isConsec
 end
 
----Let go of everything these moves hold.
 function Moves.reset()
 	local now = os.clock()
 	for _, entry in ipairs(Consec.list) do
@@ -1089,9 +915,6 @@ function Moves.reset()
 	table.clear(Shove.list)
 end
 
----A barrage: block is held through it.
----@param record table
----@param now number
 local function startBarrage(record, now)
 	if AutoBlock.barrages[record] then
 		return
@@ -1104,11 +927,6 @@ local function startBarrage(record, now)
 	noteAnswer(record, "BLOCK", "barrage")
 end
 
----Let go of a barrage, and answer it with an M1 when asked.
----@param record table
----@param entry table
----@param now number
----@param answer boolean
 local function endBarrage(record, entry, now, answer)
 	Block.cut(entry.owner, now, true)
 	AutoBlock.barrages[record] = nil
@@ -1121,9 +939,6 @@ local function endBarrage(record, entry, now, answer)
 	end
 end
 
----Keep block up through each barrage.
----@param now number
----@param myPos Vector3?
 local function stepBarrages(now, myPos)
 	for record, entry in pairs(AutoBlock.barrages) do
 		local distance = myPos and record.alive and (record.root.Position - myPos).Magnitude or math.huge
@@ -1145,9 +960,6 @@ local function stepBarrages(now, myPos)
 	end
 end
 
----Whether an enemy is playing one of the two side dash animations.
----@param record table
----@return boolean
 local function playingSideDash(record)
 	for _, track in ipairs(record.humanoid:GetPlayingAnimationTracks()) do
 		local id = tonumber(string.match(track.Animation and track.Animation.AnimationId or "", "%d+"))
@@ -1159,11 +971,8 @@ local function playingSideDash(record)
 	return false
 end
 
--- Side dash M1 — one-frame detection + immediate response.
-
 local SideDash = { pending = {} }
 
--- Dedup helper: any pending entry for the same enemy is replaced.
 local function pushPending(item)
 	for i = #SideDash.pending, 1, -1 do
 		if SideDash.pending[i].record == item.record then
@@ -1173,16 +982,10 @@ local function pushPending(item)
 	table.insert(SideDash.pending, item)
 end
 
----The id of an animation track, or nil.
----@param track AnimationTrack
----@return number?
 local function animationId(track)
 	return tonumber(string.match(track.Animation and track.Animation.AnimationId or "", "%d+"))
 end
 
----The delay and zone a distance falls in.
----@param distance number
----@return number?, string?
 local function pickZone(distance)
 	if Settings.closeMode and distance <= Settings.closeRange then
 		return Settings.closeDelay / 1000, "close"
@@ -1195,10 +998,6 @@ local function pickZone(distance)
 	return nil, nil
 end
 
----How far an enemy is from us, or a moment into its dash.
----@param root BasePart
----@param myPos Vector3
----@return number
 local function dashDistance(root, myPos)
 	local distance = (root.Position - myPos).Magnitude
 	local velocity = root.AssemblyLinearVelocity
@@ -1209,9 +1008,6 @@ local function dashDistance(root, myPos)
 	return math.min(distance, (root.Position + velocity * FLAT * SIDE_LOOKAHEAD - myPos).Magnitude)
 end
 
----Whether an M1 may go out at this enemy.
----@param record table
----@return boolean
 local function canSideM1(record)
 	local character = localPlayer.Character
 	if character and character:FindFirstChild("CanBringUp") then
@@ -1221,10 +1017,6 @@ local function canSideM1(record)
 	return not hasChild(record.model, SIDE_NO_M1)
 end
 
----Whether a dash is already carrying the enemy away from us.
----@param record table
----@param myPos Vector3
----@return boolean
 local function movingAway(record, myPos)
 	local velocity = record.root.AssemblyLinearVelocity
 	if not velocity then
@@ -1244,13 +1036,6 @@ local function movingAway(record, myPos)
 	return flat:Dot(offset.Unit) < -SIDE_AWAY_SPEED
 end
 
----ONE-FRAME path.
----@param record table
----@param zone string
----@param seenAt number
----@param age number?
----@param now number
----@return boolean done
 local function answerSideImmediate(record, zone, seenAt, age, now)
 	if not Settings.sideM1 or not record.alive or not answerable(record) or not canSideM1(record) then
 		return true
@@ -1294,12 +1079,6 @@ local function answerSideImmediate(record, zone, seenAt, age, now)
 	return true
 end
 
----A side dash has just begun.
----@param record table
----@param myPos Vector3
----@param now number
----@param age number?
----@return boolean
 local function startSide(record, myPos, now, age)
 	if record.sideAt and now - record.sideAt < SIDE_COOLDOWN then
 		return true
@@ -1339,8 +1118,6 @@ local function startSide(record, myPos, now, age)
 	return true
 end
 
----Send the answers whose delay is up.
----@param now number
 local function stepPending(now)
 	local pending = SideDash.pending
 	local snapshot = {}
@@ -1366,10 +1143,6 @@ local function stepPending(now)
 	end
 end
 
----An enemy played an animation: a side dash is answered the moment it is seen.
----@param record table
----@param track AnimationTrack
----@param id number
 function SideDash.onTrack(record, track, id)
 	if not Settings.sideM1 or not SIDE_IDS[id] or record.sideDone[track] then
 		return
@@ -1387,9 +1160,6 @@ function SideDash.onTrack(record, track, id)
 	end
 end
 
----A marker appeared in an enemy's character.
----@param record table
----@param instance Instance
 function SideDash.onMarker(record, instance)
 	if not Settings.sideM1 or not record.ready or not record.alive then
 		return
@@ -1413,11 +1183,6 @@ function SideDash.onMarker(record, instance)
 	end
 end
 
----Whether the enemy's speed across the ground has just leapt sideways.
----@param record table
----@param myPos Vector3
----@param now number
----@return boolean
 local function burstSideways(record, myPos, now)
 	local root, humanoid = record.root, record.humanoid
 
@@ -1460,9 +1225,6 @@ local function burstSideways(record, myPos, now)
 	return math.abs(along) < SIDE_SIDEWAYS
 end
 
----One frame of side dash M1.
----@param now number
----@param myPos Vector3?
 function SideDash.step(now, myPos)
 	if not Settings.sideM1 then
 		if #SideDash.pending > 0 then
@@ -1513,7 +1275,6 @@ function SideDash.step(now, myPos)
 	end
 end
 
----Forget everything a side dash was about to do.
 function SideDash.reset()
 	table.clear(SideDash.pending)
 	for _, record in pairs(Enemies.byModel) do
@@ -1521,8 +1282,6 @@ function SideDash.reset()
 		record.sideAt = nil
 	end
 end
-
--- BDC M1.
 
 local Bdc = {
 	active = {},
@@ -1550,9 +1309,6 @@ local Bdc = {
 }
 shared.OweraBdc = Bdc.memory
 
----Half the round trip in seconds, read again every half second.
----@param now number
----@return number
 function Bdc.lead(now)
 	if now - Bdc.ping.at >= 0.5 then
 		Bdc.ping.at = now
@@ -1565,17 +1321,11 @@ function Bdc.lead(now)
 	return Bdc.ping.value
 end
 
----The extra look-ahead this player's cancels have taught us.
----@param model Instance
----@return number
 function Bdc.bonus(model)
 	local memory = Bdc.memory[model.Name]
 	return memory and memory.bonus or 0
 end
 
----Whether the enemy is blocking.
----@param model Model
----@return boolean
 function Bdc.blocking(model)
 	if model:GetAttribute("Blocking") or model:FindFirstChild("Blocking") then
 		return true
@@ -1596,9 +1346,6 @@ function Bdc.blocking(model)
 	return false
 end
 
----Learn from a cancel M1.
----@param record table
----@param firedAt number
 function Bdc.learn(record, firedAt)
 	if not record.model.Parent or Bdc.blocking(record.model) or hasChild(record.model, SIDE_NO_M1) or Bdc.ownHurtAt >= firedAt then
 		return
@@ -1624,12 +1371,6 @@ function Bdc.learn(record, firedAt)
 	end
 end
 
----Whether an animation is a move of the enemy's.
----@param record table
----@param track AnimationTrack
----@param id number
----@param now number
----@return boolean
 function Bdc.isMove(record, track, id, now)
 	if BACK_IDS[id] or SIDE_IDS[id] then
 		return false
@@ -1653,11 +1394,6 @@ function Bdc.isMove(record, track, id, now)
 	return listed or now - (M1.sentAt or 0) >= Bdc.REACTION
 end
 
----A cancel is certain.
----@param record table
----@param how string
----@param now number
----@param speed number?
 function Bdc.confirm(record, how, now, speed)
 	if record.bdcAt and now - record.bdcAt < Bdc.COOLDOWN then
 		return
@@ -1675,10 +1411,6 @@ function Bdc.confirm(record, how, now, speed)
 	Bdc.advance(entry, now, myPos)
 end
 
----One frame of a cancel in progress.
----@param entry table
----@param now number
----@param myPos Vector3
 function Bdc.advance(entry, now, myPos)
 	local record = entry.record
 	local humanoid, root = record.humanoid, record.root
@@ -1736,17 +1468,11 @@ function Bdc.advance(entry, now, myPos)
 
 	AutoBlock.afters[record] = nil
 
-	-- trackDelay — stale generation does not write into shared memory after detach.
 	trackDelay(Bdc.SETTLE, function()
 		Bdc.learn(record, now)
 	end)
 end
 
----A move of the enemy's was seen.
----@param record table
----@param track AnimationTrack
----@param id number
----@param now number
 function Bdc.onMove(record, track, id, now)
 	local began = now - track.TimePosition / (track.Speed > 0 and track.Speed or 1)
 	local move = { at = began, track = track, id = id, length = track.Length }
@@ -1765,10 +1491,6 @@ function Bdc.onMove(record, track, id, now)
 	end
 end
 
----A back dash animation was seen.
----@param record table
----@param track AnimationTrack
----@param now number
 function Bdc.onBack(record, track, now)
 	local began = now - track.TimePosition / (track.Speed > 0 and track.Speed or 1)
 	local dash = record.bdcDash
@@ -1783,10 +1505,6 @@ function Bdc.onBack(record, track, now)
 	end
 end
 
----Whether a back dash that started at this time cuts a move.
----@param record table
----@param at number
----@return boolean
 function Bdc.cancelOf(record, at)
 	local move = record.bdcMove
 	if not move or at < move.at - 0.05 or at - move.at > Bdc.WINDOW then
@@ -1800,10 +1518,6 @@ function Bdc.cancelOf(record, at)
 	return move.cut == true and move.stoppedAt ~= nil and at - move.stoppedAt <= Bdc.CUT
 end
 
----An enemy played an animation.
----@param record table
----@param track AnimationTrack
----@param id number
 function Bdc.onTrack(record, track, id)
 	if not Settings.bdcM1 then
 		return
@@ -1817,10 +1531,6 @@ function Bdc.onTrack(record, track, id)
 	end
 end
 
----A back dash felt in the enemy's speed.
----@param record table
----@param velocity Vector3
----@param now number
 function Bdc.onBurst(record, velocity, now)
 	if record.bdcBurstAt and now - record.bdcBurstAt < 0.3 then
 		return
@@ -1841,9 +1551,6 @@ function Bdc.onBurst(record, velocity, now)
 	end
 end
 
----Watch one enemy: its health, and its speed for the leap of a back dash.
----@param record table
----@param now number
 function Bdc.sample(record, now)
 	local root, humanoid = record.root, record.humanoid
 	if record.bdcHealth and humanoid.Health < record.bdcHealth then
@@ -1889,9 +1596,6 @@ function Bdc.sample(record, now)
 	Bdc.onBurst(record, velocity, now)
 end
 
----One frame of BDC M1.
----@param now number
----@param myPos Vector3?
 function Bdc.step(now, myPos)
 	if not Settings.bdcM1 then
 		if next(Bdc.active) ~= nil then
@@ -1929,7 +1633,6 @@ function Bdc.step(now, myPos)
 	end
 end
 
----Forget every cancel in progress.
 function Bdc.reset()
 	table.clear(Bdc.active)
 	for _, record in pairs(Enemies.byModel) do
@@ -1937,7 +1640,6 @@ function Bdc.reset()
 	end
 end
 
--- Interrupt M1 — folded into Auto Block + BDC.
 local function interruptM1(record, name, distance, now)
 	if distance > Settings.chaseRange then
 		return false
@@ -1953,9 +1655,6 @@ local function interruptM1(record, name, distance, now)
 	return false
 end
 
----A marker appeared in an enemy's character: answer it.
----@param record table
----@param instance Instance
 local function onMarker(record, instance)
 	SideDash.onMarker(record, instance)
 
@@ -2020,9 +1719,6 @@ local function onMarker(record, instance)
 	end
 end
 
----An enemy played an animation.
----@param record table
----@param track AnimationTrack
 local function onTrack(record, track)
 	if not record.ready or not record.alive then
 		return
@@ -2058,9 +1754,6 @@ local function onTrack(record, track)
 	record.watched[track] = { id = id, hold = hold, cooldown = cooldown, at = os.clock() }
 end
 
----Block the animations being watched once the enemy is close enough and we face them.
----@param now number
----@param myPos Vector3
 local function stepAnimations(now, myPos)
 	local character = localPlayer.Character
 	local head = character and (character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart"))
@@ -2093,9 +1786,6 @@ local function stepAnimations(now, myPos)
 	end
 end
 
----Everything Auto Block does in one frame.
----@param now number
----@param myPos Vector3?
 function AutoBlock.step(now, myPos)
 	SideDash.step(now, myPos)
 	Bdc.step(now, myPos)
@@ -2117,7 +1807,6 @@ function AutoBlock.step(now, myPos)
 	Block.update(now)
 end
 
----Let go of everything Auto Block holds.
 function AutoBlock.reset()
 	local now = os.clock()
 	for _, entry in pairs(AutoBlock.barrages) do
@@ -2140,9 +1829,6 @@ function AutoBlock.reset()
 	Block.reset()
 end
 
----Let go of what is held for one enemy, which has gone.
----@param record table
----@param now number
 function AutoBlock.release(record, now)
 	if record.pulseOwner then
 		Block.cut(record.pulseOwner, now, true)
@@ -2156,12 +1842,6 @@ function AutoBlock.release(record, now)
 	end
 end
 
--- Enemies.
-
----Start listening to a fighter.
--- Captures generation before the WaitForChild. If detach bumps it while the spawn is waiting, the task aborts
--- before connecting any listener — no leaks, no duplicate connections on restart.
----@param model Instance
 function Enemies.add(model)
 	if Enemies.byModel[model] or not model:IsA("Model") or playersService:GetPlayerFromCharacter(model) == localPlayer then
 		return
@@ -2177,7 +1857,6 @@ function Enemies.add(model)
 		local root = model:WaitForChild("HumanoidRootPart", 5)
 
 		if myGen ~= generation then
-			-- Detach ran while we waited. Clear the record and return without connecting anything.
 			Enemies.byModel[model] = nil
 			return
 		end
@@ -2218,8 +1897,6 @@ function Enemies.add(model)
 	end)
 end
 
----Stop listening to a fighter.
----@param model Instance
 function Enemies.remove(model)
 	local record = Enemies.byModel[model]
 	if not record then
@@ -2236,9 +1913,6 @@ function Enemies.remove(model)
 	Enemies.byModel[model] = nil
 end
 
----Watch the folder the fighters stand in.
--- Captures generation before the WaitForChild. If detach bumps it while we wait, the connects are skipped —
--- no listeners leaked from the old run.
 function Enemies.start()
 	local myGen = generation
 	task.spawn(function()
@@ -2256,8 +1930,6 @@ function Enemies.start()
 	end)
 end
 
--- GUI.
-
 local COLORS = {
 	bg = Color3.fromRGB(11, 11, 13),
 	panel = Color3.fromRGB(20, 20, 23),
@@ -2273,11 +1945,6 @@ local COLORS = {
 
 local Gui = { pages = {}, refreshers = {}, orders = setmetatable({}, { __mode = "k" }), stats = {} }
 
----Make an instance with properties and a parent.
----@param class string
----@param props table
----@param parent Instance?
----@return Instance
 local function create(class, props, parent)
 	local instance = Instance.new(class)
 	for key, value in pairs(props) do
@@ -2288,24 +1955,14 @@ local function create(class, props, parent)
 	return instance
 end
 
----@param instance Instance
----@param radius number
 local function corner(instance, radius)
 	create("UICorner", { CornerRadius = UDim.new(0, radius) }, instance)
 end
 
----@param instance Instance
----@param color Color3
----@param thickness number
----@return UIStroke
 local function outline(instance, color, thickness)
 	return create("UIStroke", { Color = color, Thickness = thickness, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, instance)
 end
 
----A transparent text label.
----@param parent Instance
----@param props table
----@return TextLabel
 local function label(parent, props)
 	local base = {
 		BackgroundTransparency = 1,
@@ -2321,24 +1978,15 @@ local function label(parent, props)
 	return create("TextLabel", base, parent)
 end
 
----Whether an input is a mouse button or a touch.
----@param input InputObject
----@return boolean
 local function isPointer(input)
 	return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
 end
 
----The next layout order inside a parent.
----@param parent Instance
----@return number
 function Gui.nextOrder(parent)
 	Gui.orders[parent] = (Gui.orders[parent] or 0) + 1
 	return Gui.orders[parent]
 end
 
----Change a setting, redraw what shows it and save.
----@param key string
----@param value any
 function Gui.set(key, value)
 	if Settings[key] == value then
 		return
@@ -2365,7 +2013,6 @@ function Gui.set(key, value)
 		Bdc.reset()
 	end
 
-	-- Turning Face Attacker off stops the current face and hands AutoRotate back right now.
 	if key == "faceAttacker" and not value then
 		Face.stop()
 	end
@@ -2373,16 +2020,11 @@ function Gui.set(key, value)
 	Config.queueSave()
 end
 
----Redraw a control whenever its setting changes.
----@param key string
----@param refresh function
 function Gui.bindRefresh(key, refresh)
 	Gui.refreshers[key] = Gui.refreshers[key] or {}
 	table.insert(Gui.refreshers[key], refresh)
 end
 
----A short message at the top of the window area.
----@param text string
 function Gui.notify(text)
 	if not Gui.gui then
 		return
@@ -2414,18 +2056,11 @@ function Gui.notify(text)
 	end)
 end
 
----Follow a pointer until it lets go.
----@param input InputObject
----@param callback function Called with the pointer position.
 function Gui.beginDrag(input, callback)
 	Gui.dragging = callback
 	callback(input.Position)
 end
 
----@param page table
----@param title string
----@param column number
----@return Frame
 function Gui.panel(page, title, column)
 	local parent = page.columns[column]
 	local body = create("Frame", {
@@ -2453,12 +2088,6 @@ function Gui.panel(page, title, column)
 	return body
 end
 
----@param body Frame
----@param title string
----@param subtitle string?
----@param left number?
----@param right number?
----@return Frame
 function Gui.row(body, title, subtitle, left, right)
 	left = left or 16
 	right = right or 14
@@ -2491,11 +2120,6 @@ function Gui.row(body, title, subtitle, left, right)
 	return row
 end
 
----A checkbox bound to a setting.
----@param body Frame
----@param title string
----@param subtitle string?
----@param key string
 function Gui.toggle(body, title, subtitle, key)
 	local row = Gui.row(body, title, subtitle, 46, 14)
 	local box = create("Frame", {
@@ -2541,11 +2165,6 @@ function Gui.toggle(body, title, subtitle, key)
 	end)
 end
 
----A key bound to a setting.
----@param body Frame
----@param title string
----@param subtitle string?
----@param key string
 function Gui.keybind(body, title, subtitle, key)
 	local row = Gui.row(body, title, subtitle, 16, 104)
 	local button = create("TextButton", {
@@ -2599,15 +2218,6 @@ function Gui.keybind(body, title, subtitle, key)
 	end)
 end
 
----A slider bound to a number setting.
----@param body Frame
----@param title string
----@param subtitle string?
----@param key string
----@param minimum number
----@param maximum number
----@param step number
----@param format function
 function Gui.slider(body, title, subtitle, key, minimum, maximum, step, format)
 	local row = Gui.row(body, title, subtitle, 16, 150)
 	local control = create("Frame", {
@@ -2668,10 +2278,6 @@ function Gui.slider(body, title, subtitle, key, minimum, maximum, step, format)
 	end)
 end
 
----A live value on a row; `read` returns the text.
----@param body Frame
----@param title string
----@param read function
 function Gui.stat(body, title, read)
 	local row = Gui.row(body, title, nil, 16, 150)
 	local value = label(row, {
@@ -2687,11 +2293,6 @@ function Gui.stat(body, title, read)
 	table.insert(Gui.stats, { label = value, read = read })
 end
 
----A full width button.
----@param body Frame
----@param text string
----@param callback function
----@return TextButton
 function Gui.button(body, text, callback)
 	local row = create("Frame", { Size = UDim2.new(1, 0, 0, 44), BackgroundTransparency = 1, LayoutOrder = Gui.nextOrder(body) }, body)
 	local button = create("TextButton", {
@@ -2714,8 +2315,6 @@ function Gui.button(body, text, callback)
 	return button
 end
 
----A small heading in the sidebar that starts a group of tabs.
----@param text string
 function Gui.sidebarHeader(text)
 	local header = label(Gui.sidebar, {
 		Size = UDim2.new(1, 0, 0, 28),
@@ -2728,9 +2327,6 @@ function Gui.sidebarHeader(text)
 	create("UIPadding", { PaddingLeft = UDim.new(0, 14) }, header)
 end
 
----Add a tab with a page of two columns.
----@param name string
----@return table
 function Gui.addTab(name)
 	local scroller = create("ScrollingFrame", {
 		Position = UDim2.fromOffset(Gui.contentX, 46),
@@ -2786,8 +2382,6 @@ function Gui.addTab(name)
 	return page
 end
 
----Show one page.
----@param name string
 function Gui.select(name)
 	for _, page in ipairs(Gui.pages) do
 		local selected = page.name == name
@@ -2798,13 +2392,10 @@ function Gui.select(name)
 	end
 end
 
----Show or hide the window.
----@param open boolean
 function Gui.setOpen(open)
 	Gui.window.Visible = open
 end
 
----Build the whole window. Combat tab is the default page.
 function Gui.build()
 	Gui.gui = create("ScreenGui", { Name = "Owera", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, coreGui)
 	Gui.window = create("Frame", {
@@ -2812,7 +2403,7 @@ function Gui.build()
 		Position = UDim2.new(0.5, -310, 0.5, -210),
 		BackgroundColor3 = COLORS.bg,
 		BorderSizePixel = 0,
-		Visible = false,
+		Visible = true,  -- [v0.3.4] was false; window now visible on load so it does not appear "not loading"
 	}, Gui.gui)
 	corner(Gui.window, 14)
 	outline(Gui.window, COLORS.line, 1)
@@ -2946,29 +2537,23 @@ end)
 
 shared.Owera = {
 	detach = function()
-		-- Idempotency: a second call is a no-op.
 		if detached then
 			return
 		end
 		detached = true
 
-		-- Bump generation first: any tracked delay from this run is now stale and will no-op.
 		generation = generation + 1
 
-		-- Flush input state so nothing is left pressed server-side.
 		if Block.holding then
 			Block.holding = false
 			send(RELEASE)
 		end
 		send({ Goal = "LeftClickRelease", Mobile = true })
 
-		-- Release all block holds and clear per-record transient state before tearing down connections.
 		AutoBlock.reset()
 		SideDash.reset()
 		Bdc.reset()
 
-		-- Disconnect every per-enemy listener and drop the map. Roblox's RBXScriptConnection:Disconnect is
-		-- documented safe on already-disconnected connections.
 		for _, record in pairs(Enemies.byModel) do
 			record.alive = false
 			for _, connection in ipairs(record.connections) do
@@ -2978,13 +2563,11 @@ shared.Owera = {
 		end
 		table.clear(Enemies.byModel)
 
-		-- Disconnect module-level connections.
 		for _, connection in ipairs(connections) do
 			connection:Disconnect()
 		end
 		table.clear(connections)
 
-		-- Destroy the GUI and nil the ref so a second detach cannot touch a destroyed instance.
 		if Gui.gui then
 			Gui.gui:Destroy()
 			Gui.gui = nil
