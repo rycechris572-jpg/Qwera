@@ -276,6 +276,8 @@ local Settings = {
 	faceAttacker = true,
 	lagComp = true,
 	lagMax = 120,
+	bgDim = 35,
+	panelAlpha = 30,
 	timingLog = false,
 	shoveM1 = false,
 	shoveDelay = 100,
@@ -316,6 +318,8 @@ local RANGES = {
 	blockHold = { 100, 500 },
 	shoveDelay = { 50, 400 },
 	lagMax = { 0, 200 },
+	bgDim = { 0, 100 },
+	panelAlpha = { 0, 100 },
 	consecChance = { 0, 100 },
 	bdcReach = { 4, 30 },
 	loopV2JumpHeight = { 10, 100 },
@@ -712,7 +716,7 @@ function Lag.reach(root, myPos, now)
 end
 
 -- Turning to face the enemy while block is up, since block only covers the front.
-local Face = { target = nil, untilAt = 0, restore = false, lead = 0 }
+local Face = { target = nil, untilAt = 0, restore = false, lead = 0, was = true }
 
 ---@return Humanoid?
 local function selfHumanoid()
@@ -738,6 +742,7 @@ function Face.start(root, seconds, now, lead)
 		local humanoid = selfHumanoid()
 		if humanoid then
 			Face.restore = true
+			Face.was = humanoid.AutoRotate
 			humanoid.AutoRotate = false
 		end
 	end
@@ -752,7 +757,7 @@ function Face.stop()
 		Face.restore = false
 		local humanoid = selfHumanoid()
 		if humanoid and humanoid.Health > 0 then
-			humanoid.AutoRotate = true
+			humanoid.AutoRotate = Face.was
 		end
 	end
 end
@@ -2342,10 +2347,12 @@ local COLORS = {
 	field = Color3.fromRGB(26, 26, 30),
 	line = Color3.fromRGB(36, 36, 42),
 	ink = Color3.fromRGB(240, 242, 248),
-	accent = Color3.fromRGB(108, 156, 250),
+	accent = Color3.fromRGB(150, 112, 240),
 	text = Color3.fromRGB(214, 216, 224),
 	dim = Color3.fromRGB(120, 122, 134),
 	off = Color3.fromRGB(38, 38, 44),
+	over = Color3.fromRGB(34, 34, 40),
+	row = Color3.fromRGB(23, 23, 27),
 }
 
 local Gui = { tabs = {}, refreshers = {}, orders = setmetatable({}, { __mode = "k" }), stats = {} }
@@ -2403,6 +2410,30 @@ end
 ---@return boolean
 local function isPointer(input)
 	return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+end
+
+---Ease a property of an instance to a value.
+---@param instance Instance
+---@param props table
+---@param seconds number?
+local function ease(instance, props, seconds)
+	tweenService:Create(instance, TweenInfo.new(seconds or 0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play()
+end
+
+---Ease the colour of a surface to one colour while the pointer is over it, and back.
+---@param hit GuiObject What the pointer is over.
+---@param surface GuiObject What changes colour.
+---@param rest Color3
+---@param over Color3
+---@param property string? BackgroundColor3 unless named.
+local function hover(hit, surface, rest, over, property)
+	property = property or "BackgroundColor3"
+	connect(hit.MouseEnter, function()
+		ease(surface, { [property] = over })
+	end)
+	connect(hit.MouseLeave, function()
+		ease(surface, { [property] = rest })
+	end)
 end
 
 ---The next layout order inside a parent.
@@ -2482,7 +2513,11 @@ function Gui.notify(text)
 		TextSize = 12,
 	}, Gui.gui)
 	corner(toast, 9)
-	outline(toast, COLORS.line, 1)
+	local edge = create("Frame", { Size = UDim2.new(0, 3, 1, -12), Position = UDim2.fromOffset(6, 6), BackgroundColor3 = COLORS.accent, BorderSizePixel = 0 }, toast)
+	corner(edge, 2)
+	toast.Position = UDim2.new(0.5, 0, 0, 2)
+	toast.TextTransparency = 1
+	ease(toast, { Position = UDim2.new(0.5, 0, 0, 14), TextTransparency = 0 }, 0.16)
 	Gui.toast = toast
 	task.delay(1.8, function()
 		if Gui.toast == toast then
@@ -2512,25 +2547,28 @@ function Gui.panel(page, title, column)
 		Size = UDim2.new(1, 0, 0, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
 		BackgroundColor3 = COLORS.panel,
+		BackgroundTransparency = Settings.panelAlpha / 100,
 		BorderSizePixel = 0,
 		LayoutOrder = Gui.nextOrder(parent),
 	}, parent)
 	corner(body, 8)
-	outline(body, COLORS.line, 1)
+	Gui.cards = Gui.cards or {}
+	table.insert(Gui.cards, body)
 	create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, body)
 	create("UIPadding", { PaddingBottom = UDim.new(0, 6) }, body)
 
 	local header = create("Frame", { Size = UDim2.new(1, 0, 0, 34), BackgroundTransparency = 1, LayoutOrder = Gui.nextOrder(body) }, body)
+	local mark = create("Frame", { AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 12, 0.5, 0), Size = UDim2.fromOffset(3, 12), BackgroundColor3 = COLORS.accent, BorderSizePixel = 0 }, header)
+	corner(mark, 2)
 	label(header, {
-		Position = UDim2.fromOffset(12, 0),
-		Size = UDim2.new(1, -24, 1, 0),
+		Position = UDim2.fromOffset(24, 0),
+		Size = UDim2.new(1, -36, 1, 0),
 		Text = title,
 		TextColor3 = COLORS.ink,
 		Font = Enum.Font.GothamBold,
 		TextSize = 13,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 	})
-	create("Frame", { Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = COLORS.line, BorderSizePixel = 0 }, header)
 
 	return body
 end
@@ -2592,7 +2630,7 @@ function Gui.check(body, title, subtitle, read, write)
 		BorderSizePixel = 0,
 	}, row)
 	corner(box, 4)
-	local edge = outline(box, COLORS.line, 1)
+	local edge = outline(box, COLORS.field, 1)
 
 	-- The tick is two short bars: a small one and a long one.
 	local tick = {}
@@ -2611,12 +2649,18 @@ function Gui.check(body, title, subtitle, read, write)
 		}, box)
 	end
 
-	local hit = create("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", AutoButtonColor = false }, row)
+	local hit = create("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = COLORS.row, BackgroundTransparency = 1, BorderSizePixel = 0, Text = "", AutoButtonColor = false, ZIndex = 0 }, row)
+	connect(hit.MouseEnter, function()
+		ease(hit, { BackgroundTransparency = 0 })
+	end)
+	connect(hit.MouseLeave, function()
+		ease(hit, { BackgroundTransparency = 1 })
+	end)
 
 	local function refresh()
 		local on = read() == true
-		box.BackgroundColor3 = on and COLORS.accent or COLORS.field
-		edge.Color = on and COLORS.accent or COLORS.line
+		ease(box, { BackgroundColor3 = on and COLORS.accent or COLORS.field })
+		ease(edge, { Color = on and COLORS.accent or COLORS.field })
 		for _, bar in ipairs(tick) do
 			bar.Visible = on
 		end
@@ -2661,7 +2705,7 @@ function Gui.keybind(body, title, subtitle, key)
 		AutoButtonColor = false,
 	}, row)
 	corner(button, 5)
-	outline(button, COLORS.line, 1)
+	hover(button, button, COLORS.field, COLORS.over)
 
 	local function refresh()
 		local value = tostring(Settings[key])
@@ -2719,12 +2763,17 @@ function Gui.slider(body, title, subtitle, key, minimum, maximum, step, format)
 	label(row, { Position = UDim2.fromOffset(12, 4), Size = UDim2.new(1, -90, 0, 16), Text = title, TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd })
 	local valueLabel = label(row, {
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -12, 0, 4),
-		Size = UDim2.fromOffset(72, 16),
-		TextXAlignment = Enum.TextXAlignment.Right,
-		TextColor3 = COLORS.dim,
+		Position = UDim2.new(1, -12, 0, 3),
+		Size = UDim2.fromOffset(0, 18),
+		AutomaticSize = Enum.AutomaticSize.X,
+		BackgroundTransparency = 0,
+		BackgroundColor3 = COLORS.field,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		TextColor3 = COLORS.text,
 		TextSize = 11,
 	})
+	corner(valueLabel, 5)
+	create("UIPadding", { PaddingLeft = UDim.new(0, 7), PaddingRight = UDim.new(0, 7) }, valueLabel)
 	local hit = create("TextButton", {
 		Position = UDim2.fromOffset(12, 22),
 		Size = UDim2.new(1, -24, 0, 16),
@@ -2750,7 +2799,20 @@ function Gui.slider(body, title, subtitle, key, minimum, maximum, step, format)
 		BorderSizePixel = 0,
 		ZIndex = 2,
 	}, track)
-	corner(knob, 5)
+	corner(knob, 6)
+	local knobEdge = outline(knob, COLORS.accent, 0)
+	local function grow(size, edge)
+		ease(knob, { Size = UDim2.fromOffset(size, size) })
+		ease(knobEdge, { Thickness = edge })
+	end
+	connect(hit.MouseEnter, function()
+		grow(13, 2)
+	end)
+	connect(hit.MouseLeave, function()
+		if Gui.dragging == nil then
+			grow(10, 0)
+		end
+	end)
 	if subtitle then
 		label(row, { Position = UDim2.fromOffset(12, 40), Size = UDim2.new(1, -24, 0, 12), Text = subtitle, TextColor3 = COLORS.dim, Font = Enum.Font.Gotham, TextSize = 10, TextTruncate = Enum.TextTruncate.AtEnd })
 	end
@@ -2772,7 +2834,13 @@ function Gui.slider(body, title, subtitle, key, minimum, maximum, step, format)
 	refresh()
 	connect(hit.InputBegan, function(input)
 		if isPointer(input) then
+			grow(13, 2)
 			Gui.beginDrag(input, setFromPosition)
+		end
+	end)
+	connect(userInputService.InputEnded, function(input)
+		if isPointer(input) then
+			grow(10, 0)
 		end
 	end)
 end
@@ -2817,7 +2885,7 @@ function Gui.buttons(body, specs)
 			LayoutOrder = index,
 		}, row)
 		corner(button, 6)
-		outline(button, COLORS.line, 1)
+		hover(button, button, COLORS.field, COLORS.over)
 		connect(button.MouseButton1Click, function()
 			spec[2](button)
 		end)
@@ -2843,26 +2911,45 @@ end
 ---@return table
 function Gui.addTab(name, subName, wide)
 	local button = create("TextButton", {
-		Size = UDim2.fromOffset(0, 26),
-		AutomaticSize = Enum.AutomaticSize.X,
-		BackgroundColor3 = COLORS.field,
+		Size = UDim2.new(1, 0, 0, 32),
+		BackgroundColor3 = COLORS.accent,
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Text = name,
 		TextColor3 = COLORS.dim,
+		TextXAlignment = Enum.TextXAlignment.Left,
 		Font = Enum.Font.GothamMedium,
-		TextSize = 12,
+		TextSize = 13,
 		AutoButtonColor = false,
 		LayoutOrder = #Gui.tabs + 1,
 	}, Gui.tabBar)
-	corner(button, 6)
-	create("UIPadding", { PaddingLeft = UDim.new(0, 11), PaddingRight = UDim.new(0, 11) }, button)
+	corner(button, 7)
+	create("UIPadding", { PaddingLeft = UDim.new(0, 16) }, button)
+	local bar = create("Frame", {
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, -16, 0.5, 0),
+		Size = UDim2.fromOffset(3, 16),
+		BackgroundColor3 = COLORS.accent,
+		BorderSizePixel = 0,
+		Visible = false,
+	}, button)
+	corner(bar, 2)
+	connect(button.MouseEnter, function()
+		if button.BackgroundTransparency > 0.9 then
+			ease(button, { BackgroundTransparency = 0.92 })
+		end
+	end)
+	connect(button.MouseLeave, function()
+		if button.BackgroundTransparency > 0.85 then
+			ease(button, { BackgroundTransparency = 1 })
+		end
+	end)
 
-	local subBar = create("Frame", { Position = UDim2.fromOffset(0, 44), Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, Visible = false }, Gui.window)
+	local subBar = create("Frame", { Position = UDim2.fromOffset(Gui.sideWidth, 44), Size = UDim2.new(1, -Gui.sideWidth, 0, 28), BackgroundTransparency = 1, Visible = false }, Gui.window)
 	create("UIPadding", { PaddingLeft = UDim.new(0, 16) }, subBar)
 	create("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 18), SortOrder = Enum.SortOrder.LayoutOrder }, subBar)
 
-	local tab = { name = name, button = button, subBar = subBar, subs = {}, wide = wide }
+	local tab = { name = name, button = button, bar = bar, subBar = subBar, subs = {}, wide = wide }
 	table.insert(Gui.tabs, tab)
 	connect(button.MouseButton1Click, function()
 		Gui.select(name)
@@ -2878,8 +2965,8 @@ end
 function Gui.addSub(tab, name)
 	tab = tab.tab or tab
 	local scroller = create("ScrollingFrame", {
-		Position = UDim2.fromOffset(12, 48),
-		Size = UDim2.new(1, -24, 1, -80),
+		Position = UDim2.fromOffset(Gui.sideWidth + 12, 48),
+		Size = UDim2.new(1, -(Gui.sideWidth + 24), 1, -80),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		ScrollBarThickness = 2,
@@ -2934,7 +3021,7 @@ function Gui.selectSub(tab, page)
 		local selected = sub == page
 		sub.scroller.Visible = selected
 		sub.line.Visible = selected
-		sub.text.TextColor3 = selected and COLORS.ink or COLORS.dim
+		ease(sub.text, { TextColor3 = selected and COLORS.ink or COLORS.dim })
 	end
 end
 
@@ -2944,12 +3031,12 @@ function Gui.select(name)
 	for _, tab in ipairs(Gui.tabs) do
 		local selected = tab.name == name
 		local sections = #tab.subs > 1
-		tab.button.BackgroundTransparency = selected and 0 or 1
-		tab.button.TextColor3 = selected and COLORS.accent or COLORS.dim
+		ease(tab.button, { BackgroundTransparency = selected and 0.82 or 1, TextColor3 = selected and COLORS.ink or COLORS.dim })
+		tab.bar.Visible = selected
 		tab.subBar.Visible = selected and sections
 		for _, sub in ipairs(tab.subs) do
-			sub.scroller.Position = UDim2.fromOffset(12, sections and 76 or 48)
-			sub.scroller.Size = UDim2.new(1, -24, 1, sections and -108 or -80)
+			sub.scroller.Position = UDim2.fromOffset(Gui.sideWidth + 12, sections and 76 or 48)
+			sub.scroller.Size = UDim2.new(1, -(Gui.sideWidth + 24), 1, sections and -108 or -80)
 			if not selected then
 				sub.scroller.Visible = false
 			end
@@ -2965,13 +3052,70 @@ end
 ---Show or hide the window.
 ---@param open boolean
 function Gui.setOpen(open)
+	if open and not Gui.window.Visible then
+		Gui.scale.Scale = 0.96
+		Gui.window.Visible = true
+		tweenService:Create(Gui.scale, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+		return
+	end
+
 	Gui.window.Visible = open
+end
+
+-- The picture behind the window: a still, kept in the script as text and written to the owera folder once. A
+-- background.png or background.jpg of your own in that folder is used instead.
+Gui.BACKGROUND = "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"
+
+---The picture as an asset, or nil where the executor cannot make one.
+---@return string?
+function Gui.backgroundAsset()
+	if not (getcustomasset and writefile and isfile) then
+		return nil
+	end
+
+	local ok, asset = pcall(function()
+		for _, name in ipairs({ "background.png", "background.jpg" }) do
+			local own = CONFIG_FOLDER .. "/" .. name
+			if isfile(own) then
+				return getcustomasset(own)
+			end
+		end
+
+		local decode = base64decode or (crypt and crypt.base64decode)
+		if not decode then
+			return nil
+		end
+
+		if isfolder and makefolder and not isfolder(CONFIG_FOLDER) then
+			makefolder(CONFIG_FOLDER)
+		end
+
+		local path = CONFIG_FOLDER .. "/background_default.jpg"
+		if not isfile(path) then
+			writefile(path, decode(Gui.BACKGROUND))
+		end
+
+		return getcustomasset(path)
+	end)
+
+	return ok and asset or nil
+end
+
+---Apply Background dim and Panel transparency.
+function Gui.applyLook()
+	if Gui.dimmer then
+		Gui.dimmer.BackgroundTransparency = 1 - Settings.bgDim / 100
+	end
+
+	for _, card in ipairs(Gui.cards or {}) do
+		card.BackgroundTransparency = Settings.panelAlpha / 100
+	end
 end
 
 ---Build the window.
 function Gui.build()
 	local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
-	local width = math.clamp(viewport.X - 40, 500, 660)
+	local width = math.clamp(viewport.X - 40, 560, 780)
 	local height = math.clamp(viewport.Y - 110, 320, 430)
 
 	Gui.gui = create("ScreenGui", { Name = "Owera", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 100 })
@@ -2981,27 +3125,56 @@ function Gui.build()
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(0.5, 0, 0.5, 26),
 		Size = UDim2.fromOffset(width, height),
-		BackgroundColor3 = COLORS.bg,
+		BackgroundColor3 = Color3.new(1, 1, 1),
 		BorderSizePixel = 0,
 		ClipsDescendants = true,
 		Active = true,
 	}, Gui.gui)
-	corner(Gui.window, 10)
-	outline(Gui.window, COLORS.line, 1)
+	corner(Gui.window, 12)
+	create("UIGradient", {
+		Rotation = 125,
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(52, 34, 96)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(20, 14, 34)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(10, 8, 16)),
+		}),
+	}, Gui.window)
+	Gui.scale = create("UIScale", { Scale = 1 }, Gui.window)
 
-	-- The header carries the name, the tabs and the close button, and drags the window.
-	local header = create("Frame", { Size = UDim2.new(1, 0, 0, 44), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, Active = true }, Gui.window)
-	create("UIGradient", { Color = ColorSequence.new(COLORS.head, COLORS.bg) }, header)
-	create("Frame", { Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = COLORS.line, BorderSizePixel = 0 }, header)
-	label(header, {
-		Position = UDim2.fromOffset(16, 0),
-		Size = UDim2.fromOffset(80, 44),
-		Text = 'Owera<font color="#6C9CFA">.</font>',
-		RichText = true,
+	local asset = Gui.backgroundAsset()
+	if asset then
+		local picture = create("ImageLabel", {
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			Image = asset,
+			ScaleType = Enum.ScaleType.Crop,
+			BorderSizePixel = 0,
+		}, Gui.window)
+		corner(picture, 12)
+	end
+
+	Gui.dimmer = create("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0 }, Gui.window)
+	corner(Gui.dimmer, 12)
+	Gui.applyLook()
+
+	-- The tabs stand in a column on the left, on a shade that fades out into the page.
+	local sideWidth = 150
+	Gui.sideWidth = sideWidth
+	local side = create("Frame", { Size = UDim2.new(0, sideWidth + 40, 1, 0), BackgroundColor3 = Color3.new(0, 0, 0), BorderSizePixel = 0 }, Gui.window)
+	corner(side, 12)
+	create("UIGradient", { Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.3), NumberSequenceKeypoint.new(0.78, 0.55), NumberSequenceKeypoint.new(1, 1) }) }, side)
+	local wordmark = label(side, {
+		Position = UDim2.fromOffset(20, 14),
+		Size = UDim2.fromOffset(110, 30),
+		Text = "Owera",
 		TextColor3 = COLORS.ink,
 		Font = Enum.Font.GothamBold,
-		TextSize = 15,
+		TextSize = 20,
 	})
+	create("UIGradient", { Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(196, 170, 255)) }, wordmark)
+
+	-- The header holds the close button, and drags the window.
+	local header = create("Frame", { Position = UDim2.fromOffset(sideWidth, 0), Size = UDim2.new(1, -sideWidth, 0, 44), BackgroundTransparency = 1, BorderSizePixel = 0, Active = true }, Gui.window)
 
 	local closeButton = create("TextButton", {
 		AnchorPoint = Vector2.new(1, 0.5),
@@ -3018,6 +3191,7 @@ function Gui.build()
 	connect(closeButton.MouseButton1Click, function()
 		Gui.setOpen(false)
 	end)
+	hover(closeButton, closeButton, COLORS.dim, Color3.fromRGB(240, 110, 120), "TextColor3")
 	connect(header.InputBegan, function(input)
 		if isPointer(input) then
 			local start = input.Position
@@ -3030,17 +3204,14 @@ function Gui.build()
 	end)
 
 	Gui.tabBar = create("Frame", {
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -40, 0.5, 0),
-		Size = UDim2.fromOffset(0, 26),
-		AutomaticSize = Enum.AutomaticSize.X,
+		Position = UDim2.fromOffset(8, 60),
+		Size = UDim2.new(0, sideWidth - 16, 1, -72),
 		BackgroundTransparency = 1,
-	}, header)
-	create("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, Gui.tabBar)
+	}, Gui.window)
+	create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 3) }, Gui.tabBar)
 
 	-- The footer names the tab and carries the version.
-	local footer = create("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1 }, Gui.window)
-	create("Frame", { Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = COLORS.line, BorderSizePixel = 0 }, footer)
+	local footer = create("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, sideWidth, 1, 0), Size = UDim2.new(1, -sideWidth, 0, 24), BackgroundTransparency = 1 }, Gui.window)
 	Gui.footer = label(footer, { Position = UDim2.fromOffset(14, 0), Size = UDim2.new(0.5, 0, 1, 0), Text = "", TextColor3 = COLORS.accent, TextSize = 11 })
 	label(footer, {
 		AnchorPoint = Vector2.new(1, 0),
@@ -3164,7 +3335,6 @@ function Gui.build()
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 	}, viewRow)
 	corner(logBox, 6)
-	outline(logBox, COLORS.line, 1)
 	local logText = label(logBox, {
 		Position = UDim2.fromOffset(8, 6),
 		Size = UDim2.new(1, -16, 0, 0),
@@ -3312,6 +3482,14 @@ function Gui.build()
 
 		Gui.notify("Settings reset")
 	end)
+	local appearance = Gui.panel(settings, "Appearance", 2)
+	local percent = function(value)
+		return value .. "%"
+	end
+	Gui.slider(appearance, "Background dim", "How dark the picture behind the window is", "bgDim", 0, 100, 1, percent)
+	Gui.slider(appearance, "Panel transparency", "How see-through the cards are", "panelAlpha", 0, 100, 1, percent)
+	Gui.bindRefresh("bgDim", Gui.applyLook)
+	Gui.bindRefresh("panelAlpha", Gui.applyLook)
 	local about = Gui.panel(settings, "About", 2)
 	Gui.stat(about, "Version", function()
 		return VERSION
@@ -3324,7 +3502,8 @@ function Gui.build()
 		AnchorPoint = Vector2.new(0, 0.5),
 		Position = UDim2.new(0, 12, 0.5, 0),
 		Size = UDim2.fromOffset(40, 40),
-		BackgroundColor3 = COLORS.panel,
+		BackgroundColor3 = COLORS.bg,
+		BackgroundTransparency = 0.1,
 		BorderSizePixel = 0,
 		Text = "O",
 		TextColor3 = COLORS.accent,
@@ -3333,7 +3512,14 @@ function Gui.build()
 		AutoButtonColor = false,
 	}, Gui.gui)
 	corner(opener, 20)
-	outline(opener, COLORS.line, 1)
+	local openerEdge = outline(opener, COLORS.accent, 1)
+	openerEdge.Transparency = 1
+	connect(opener.MouseEnter, function()
+		ease(openerEdge, { Transparency = 0 })
+	end)
+	connect(opener.MouseLeave, function()
+		ease(openerEdge, { Transparency = 1 })
+	end)
 	connect(opener.MouseButton1Click, function()
 		Gui.setOpen(not Gui.window.Visible)
 	end)
@@ -3520,8 +3706,26 @@ function Comp.wait(seconds, holds)
 	return holds()
 end
 
----Turn the root toward a part on the flat, easing by how smooth the setting is. Runs until the time is up, the part is
----gone, or the dash is switched off or blocked. The returned function stops it.
+-- The render step the lock-on runs in: just after the camera script, which in shift lock turns the character to the
+-- camera every frame and would otherwise undo the turn.
+local LOCK_STEP = "OweraLoopLock"
+
+---Whether shift lock is on: the mouse is held in the middle of the screen.
+---@return boolean
+local function shiftLocked()
+	return userInputService.MouseBehavior == Enum.MouseBehavior.LockCenter
+end
+
+---Turn an angle into the shortest way round.
+---@param angle number
+---@return number
+local function wrapAngle(angle)
+	return math.atan2(math.sin(angle), math.cos(angle))
+end
+
+---Turn the root toward a part on the flat, easing by how smooth the setting is. In shift lock the camera is turned the
+---same way, since the camera is what the character follows there. Runs until the time is up, the part is gone, or the
+---dash is switched off or blocked. The returned function stops it.
 ---@param target BasePart
 ---@param seconds number
 ---@param alphaOf function Takes the frame time, gives how much of the turn to take.
@@ -3534,10 +3738,19 @@ function Comp.lockOn(target, seconds, alphaOf, enabled)
 	end
 
 	local startAt = os.clock()
-	local connection
-	connection = runService.RenderStepped:Connect(function(dt)
+	local bound = true
+
+	local function stop()
+		if bound then
+			bound = false
+			pcall(runService.UnbindFromRenderStep, runService, LOCK_STEP)
+		end
+	end
+
+	pcall(runService.UnbindFromRenderStep, runService, LOCK_STEP)
+	runService:BindToRenderStep(LOCK_STEP, Enum.RenderPriority.Camera.Value + 1, function(dt)
 		if not (enabled() and not Comp.blocked and target.Parent and root.Parent) or os.clock() - startAt >= seconds then
-			connection:Disconnect()
+			stop()
 			return
 		end
 
@@ -3549,6 +3762,15 @@ function Comp.lockOn(target, seconds, alphaOf, enabled)
 
 		local goal = CFrame.new(position, aim)
 		local alpha = alphaOf(dt)
+
+		local camera = workspace.CurrentCamera
+		if camera and shiftLocked() then
+			local look = camera.CFrame.LookVector
+			local turn = wrapAngle(math.atan2(-(aim.X - position.X), -(aim.Z - position.Z)) - math.atan2(-look.X, -look.Z))
+			local pivot = CFrame.new(position)
+			camera.CFrame = pivot * CFrame.Angles(0, turn * math.min(alpha, 1), 0) * pivot:Inverse() * camera.CFrame
+		end
+
 		if alpha >= 0.999999 then
 			root.CFrame = goal
 		else
@@ -3557,9 +3779,7 @@ function Comp.lockOn(target, seconds, alphaOf, enabled)
 		end
 	end)
 
-	return function()
-		connection:Disconnect()
-	end
+	return stop
 end
 
 -- Loop Dash V2.
@@ -3745,7 +3965,7 @@ function Comp.reset()
 	loop.busy = false
 
 	local _, humanoid = Comp.parts()
-	if humanoid then
+	if humanoid and not shiftLocked() then
 		humanoid.AutoRotate = true
 	end
 end
