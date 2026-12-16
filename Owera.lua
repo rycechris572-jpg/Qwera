@@ -15,7 +15,7 @@ if shared.Owera then
 end
 
 -- Constants.
-local VERSION = "0.3.0"
+local VERSION = "0.4.0"
 local CONFIG_FOLDER = "owera"
 local CONFIG_FILE = CONFIG_FOLDER .. "/config.json"
 local BLOCK_KEY = Enum.KeyCode.F
@@ -249,173 +249,6 @@ local SIDE_TRACK_LIFE = 0.5
 -- An enemy holding one of these is not M1'd by a side dash answer.
 local SIDE_NO_M1 = setOf({ "Counter", "AtomicCounter", "HunterCounter" })
 
-
--- The picture behind the window.
-local ART = {
-	bg = table.concat({
-		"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",
-		"EAM/EP8Alrz/ALn/AP/Z",
-	}, ""),
-}
 
 -- Services.
 local playersService = game:GetService("Players")
@@ -1306,7 +1139,7 @@ end
 -- Side dash M1.
 
 -- Timing log: for each side dash answered, when it was seen, how old it was, when the M1 went out and when it landed.
-local Timing = { active = {} }
+local Timing = { active = {}, lines = {} }
 
 ---Start a trace for a side dash that is about to be answered.
 ---@param record table
@@ -1353,17 +1186,27 @@ local function printTrace(record, landed)
 	record.trace = nil
 	Lag.read(os.clock())
 	local ping = Lag.ping
-	print(string.format(
-		"[Owera timing] via %s | zone %s | dist %.1f | anim age %s | seen->decided %.0f ms | decided->sent %.0f ms | sent->hit %s | ping %.0f ms",
-		trace.via,
+	local line = string.format(
+		"%s  %s/%s  d%.1f  age %s | decide %.0fms | send %.0fms | hit %s | ping %.0fms",
+		os.date("%H:%M:%S"),
 		trace.zone,
+		trace.via,
 		trace.distance,
-		trace.age and string.format("%.0f ms", trace.age * 1000) or "n/a",
+		trace.age and string.format("%.0fms", trace.age * 1000) or "n/a",
 		(trace.startAt - trace.seenAt) * 1000,
 		(trace.sentAt - trace.startAt) * 1000,
-		landed and string.format("%.0f ms", landed * 1000) or "no hit",
+		landed and string.format("%.0fms", landed * 1000) or "none",
 		ping
-	))
+	)
+	table.insert(Timing.lines, line)
+	if #Timing.lines > 300 then
+		table.remove(Timing.lines, 1)
+	end
+
+	print("[Owera timing] " .. line)
+	if Timing.onChange then
+		Timing.onChange()
+	end
 end
 
 ---Watch the traced enemies for the hit: their health dropping or a ragdoll showing.
@@ -2493,19 +2336,19 @@ end
 -- GUI.
 
 local COLORS = {
-	bg = Color3.fromRGB(11, 11, 13),
-	panel = Color3.fromRGB(20, 20, 23),
-	side = Color3.fromRGB(13, 13, 15),
+	bg = Color3.fromRGB(14, 14, 16),
+	panel = Color3.fromRGB(19, 19, 22),
+	head = Color3.fromRGB(22, 30, 48),
 	field = Color3.fromRGB(26, 26, 30),
-	line = Color3.fromRGB(44, 44, 50),
-	ink = Color3.fromRGB(250, 245, 247),
-	accent = Color3.fromRGB(190, 120, 144),
-	text = Color3.fromRGB(224, 224, 228),
-	dim = Color3.fromRGB(140, 140, 150),
-	off = Color3.fromRGB(36, 36, 42),
+	line = Color3.fromRGB(36, 36, 42),
+	ink = Color3.fromRGB(240, 242, 248),
+	accent = Color3.fromRGB(108, 156, 250),
+	text = Color3.fromRGB(214, 216, 224),
+	dim = Color3.fromRGB(120, 122, 134),
+	off = Color3.fromRGB(38, 38, 44),
 }
 
-local Gui = { pages = {}, refreshers = {}, orders = setmetatable({}, { __mode = "k" }), stats = {} }
+local Gui = { tabs = {}, refreshers = {}, orders = setmetatable({}, { __mode = "k" }), stats = {} }
 
 ---Make an instance with properties and a parent.
 ---@param class string
@@ -2664,34 +2507,36 @@ end
 ---@param column number
 ---@return Frame
 function Gui.panel(page, title, column)
-	local parent = page.columns[column]
+	local parent = page.columns[page.wide and 1 or column]
 	local body = create("Frame", {
 		Size = UDim2.new(1, 0, 0, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
 		BackgroundColor3 = COLORS.panel,
-		BackgroundTransparency = 0.2,
 		BorderSizePixel = 0,
 		LayoutOrder = Gui.nextOrder(parent),
 	}, parent)
-	corner(body, 10)
+	corner(body, 8)
 	outline(body, COLORS.line, 1)
 	create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, body)
-	create("UIPadding", { PaddingBottom = UDim.new(0, 8) }, body)
+	create("UIPadding", { PaddingBottom = UDim.new(0, 6) }, body)
 
-	local header = create("Frame", { Size = UDim2.new(1, 0, 0, 36), BackgroundTransparency = 1, LayoutOrder = Gui.nextOrder(body) }, body)
+	local header = create("Frame", { Size = UDim2.new(1, 0, 0, 34), BackgroundTransparency = 1, LayoutOrder = Gui.nextOrder(body) }, body)
 	label(header, {
-		Position = UDim2.fromOffset(16, 0),
-		Size = UDim2.new(1, -32, 1, 0),
+		Position = UDim2.fromOffset(12, 0),
+		Size = UDim2.new(1, -24, 1, 0),
 		Text = title,
-		TextColor3 = COLORS.dim,
+		TextColor3 = COLORS.ink,
+		Font = Enum.Font.GothamBold,
+		TextSize = 13,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 	})
+	create("Frame", { Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = COLORS.line, BorderSizePixel = 0 }, header)
 
 	return body
 end
 
----A row with a title and a small line under it. The text scales to fit between its edges: `left` is the space before
----it and `right` the space kept for the control on the right.
+---A row with a title and a small line under it. `left` is the space before the text and `right` the space kept for
+---the control on the right.
 ---@param body Frame
 ---@param title string
 ---@param subtitle string?
@@ -2699,32 +2544,32 @@ end
 ---@param right number?
 ---@return Frame
 function Gui.row(body, title, subtitle, left, right)
-	left = left or 16
-	right = right or 14
+	left = left or 12
+	right = right or 12
 	local row = create("Frame", {
-		Size = UDim2.new(1, 0, 0, subtitle and 46 or 38),
+		Size = UDim2.new(1, 0, 0, subtitle and 40 or 30),
 		BackgroundTransparency = 1,
 		LayoutOrder = Gui.nextOrder(body),
 	}, body)
 
-	local name = label(row, {
-		Position = UDim2.fromOffset(left, subtitle and 6 or 0),
-		Size = UDim2.new(1, -(left + right), 0, subtitle and 20 or 38),
+	label(row, {
+		Position = UDim2.fromOffset(left, subtitle and 4 or 0),
+		Size = UDim2.new(1, -(left + right), 0, subtitle and 18 or 30),
 		Text = title,
-		TextScaled = true,
+		TextSize = 12,
+		TextTruncate = Enum.TextTruncate.AtEnd,
 	})
-	create("UITextSizeConstraint", { MaxTextSize = 13, MinTextSize = 8 }, name)
 
 	if subtitle then
-		local small = label(row, {
-			Position = UDim2.fromOffset(left, 26),
+		label(row, {
+			Position = UDim2.fromOffset(left, 21),
 			Size = UDim2.new(1, -(left + right), 0, 14),
 			Text = subtitle,
 			TextColor3 = COLORS.dim,
 			Font = Enum.Font.Gotham,
-			TextScaled = true,
+			TextSize = 10,
+			TextTruncate = Enum.TextTruncate.AtEnd,
 		})
-		create("UITextSizeConstraint", { MaxTextSize = 11, MinTextSize = 7 }, small)
 	end
 
 	return row
@@ -2738,29 +2583,29 @@ end
 ---@param write function
 ---@return function refresh Redraws the tick from `read`.
 function Gui.check(body, title, subtitle, read, write)
-	local row = Gui.row(body, title, subtitle, 46, 14)
+	local row = Gui.row(body, title, subtitle, 38, 12)
 	local box = create("Frame", {
 		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, 16, 0.5, 0),
-		Size = UDim2.fromOffset(18, 18),
+		Position = UDim2.new(0, 12, 0.5, 0),
+		Size = UDim2.fromOffset(16, 16),
 		BackgroundColor3 = COLORS.field,
 		BorderSizePixel = 0,
 	}, row)
-	corner(box, 5)
+	corner(box, 4)
 	local edge = outline(box, COLORS.line, 1)
 
 	-- The tick is two short bars: a small one and a long one.
 	local tick = {}
 	for index, spec in ipairs({
-		{ Vector2.new(6, 11), Vector2.new(2, 6), -45 },
-		{ Vector2.new(10.5, 9), Vector2.new(2, 11), 45 },
+		{ Vector2.new(5, 9.5), Vector2.new(2, 5), -45 },
+		{ Vector2.new(9, 8), Vector2.new(2, 9), 45 },
 	}) do
 		tick[index] = create("Frame", {
 			AnchorPoint = Vector2.new(0.5, 0.5),
 			Position = UDim2.fromOffset(spec[1].X, spec[1].Y),
 			Size = UDim2.fromOffset(spec[2].X, spec[2].Y),
 			Rotation = spec[3],
-			BackgroundColor3 = COLORS.accent,
+			BackgroundColor3 = COLORS.ink,
 			BorderSizePixel = 0,
 			Visible = false,
 		}, box)
@@ -2770,6 +2615,7 @@ function Gui.check(body, title, subtitle, read, write)
 
 	local function refresh()
 		local on = read() == true
+		box.BackgroundColor3 = on and COLORS.accent or COLORS.field
 		edge.Color = on and COLORS.accent or COLORS.line
 		for _, bar in ipairs(tick) do
 			bar.Visible = on
@@ -2802,19 +2648,19 @@ end
 ---@param subtitle string?
 ---@param key string
 function Gui.keybind(body, title, subtitle, key)
-	local row = Gui.row(body, title, subtitle, 16, 104)
+	local row = Gui.row(body, title, subtitle, 12, 92)
 	local button = create("TextButton", {
 		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -14, 0.5, 0),
-		Size = UDim2.fromOffset(78, 26),
+		Position = UDim2.new(1, -12, 0.5, 0),
+		Size = UDim2.fromOffset(70, 22),
 		BackgroundColor3 = COLORS.field,
 		Text = "",
 		TextColor3 = COLORS.text,
 		Font = Enum.Font.GothamMedium,
-		TextSize = 12,
+		TextSize = 11,
 		AutoButtonColor = false,
 	}, row)
-	corner(button, 6)
+	corner(button, 5)
 	outline(button, COLORS.line, 1)
 
 	local function refresh()
@@ -2865,27 +2711,31 @@ end
 ---@param step number
 ---@param format function
 function Gui.slider(body, title, subtitle, key, minimum, maximum, step, format)
-	local row = Gui.row(body, title, subtitle, 16, 150)
-	local control = create("Frame", {
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -14, 0.5, 0),
-		Size = UDim2.fromOffset(130, 26),
+	local row = create("Frame", {
+		Size = UDim2.new(1, 0, 0, subtitle and 56 or 42),
 		BackgroundTransparency = 1,
-	}, row)
-	local valueLabel = label(control, {
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.fromScale(1, 0.5),
-		Size = UDim2.fromOffset(52, 16),
+		LayoutOrder = Gui.nextOrder(body),
+	}, body)
+	label(row, { Position = UDim2.fromOffset(12, 4), Size = UDim2.new(1, -90, 0, 16), Text = title, TextSize = 12, TextTruncate = Enum.TextTruncate.AtEnd })
+	local valueLabel = label(row, {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -12, 0, 4),
+		Size = UDim2.fromOffset(72, 16),
 		TextXAlignment = Enum.TextXAlignment.Right,
 		TextColor3 = COLORS.dim,
-		TextScaled = true,
+		TextSize = 11,
 	})
-	create("UITextSizeConstraint", { MaxTextSize = 12, MinTextSize = 8 }, valueLabel)
-	local hit = create("TextButton", { Size = UDim2.fromOffset(74, 26), BackgroundTransparency = 1, Text = "", AutoButtonColor = false }, control)
+	local hit = create("TextButton", {
+		Position = UDim2.fromOffset(12, 22),
+		Size = UDim2.new(1, -24, 0, 16),
+		BackgroundTransparency = 1,
+		Text = "",
+		AutoButtonColor = false,
+	}, row)
 	local track = create("Frame", {
 		AnchorPoint = Vector2.new(0, 0.5),
 		Position = UDim2.fromScale(0, 0.5),
-		Size = UDim2.new(1, -8, 0, 4),
+		Size = UDim2.new(1, 0, 0, 3),
 		BackgroundColor3 = COLORS.off,
 		BorderSizePixel = 0,
 	}, hit)
@@ -2895,12 +2745,15 @@ function Gui.slider(body, title, subtitle, key, minimum, maximum, step, format)
 	local knob = create("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0, 0.5),
-		Size = UDim2.fromOffset(12, 12),
-		BackgroundColor3 = COLORS.text,
+		Size = UDim2.fromOffset(10, 10),
+		BackgroundColor3 = COLORS.ink,
 		BorderSizePixel = 0,
 		ZIndex = 2,
 	}, track)
-	corner(knob, 6)
+	corner(knob, 5)
+	if subtitle then
+		label(row, { Position = UDim2.fromOffset(12, 40), Size = UDim2.new(1, -24, 0, 12), Text = subtitle, TextColor3 = COLORS.dim, Font = Enum.Font.Gotham, TextSize = 10, TextTruncate = Enum.TextTruncate.AtEnd })
+	end
 
 	local function refresh()
 		local alpha = math.clamp((Settings[key] - minimum) / (maximum - minimum), 0, 1)
@@ -2929,18 +2782,49 @@ end
 ---@param title string
 ---@param read function
 function Gui.stat(body, title, read)
-	local row = Gui.row(body, title, nil, 16, 150)
+	local row = Gui.row(body, title, nil, 12, 150)
 	local value = label(row, {
 		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -14, 0.5, 0),
+		Position = UDim2.new(1, -12, 0.5, 0),
 		Size = UDim2.fromOffset(130, 18),
 		TextXAlignment = Enum.TextXAlignment.Right,
-		TextColor3 = COLORS.text,
-		Font = Enum.Font.GothamBold,
-		TextScaled = true,
+		TextColor3 = COLORS.dim,
+		TextSize = 11,
 	})
-	create("UITextSizeConstraint", { MaxTextSize = 12, MinTextSize = 8 }, value)
 	table.insert(Gui.stats, { label = value, read = read })
+end
+
+---A row of buttons side by side, each { text, callback }. The callback gets the button.
+---@param body Frame
+---@param specs table
+---@return table buttons
+function Gui.buttons(body, specs)
+	local row = create("Frame", { Size = UDim2.new(1, 0, 0, 38), BackgroundTransparency = 1, LayoutOrder = Gui.nextOrder(body) }, body)
+	create("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), PaddingTop = UDim.new(0, 5), PaddingBottom = UDim.new(0, 5) }, row)
+	create("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, row)
+
+	local buttons = {}
+	for index, spec in ipairs(specs) do
+		local button = create("TextButton", {
+			Size = UDim2.new(1 / #specs, -8 * (#specs - 1) / #specs, 1, 0),
+			BackgroundColor3 = COLORS.field,
+			BorderSizePixel = 0,
+			Text = spec[1],
+			TextColor3 = COLORS.text,
+			Font = Enum.Font.GothamMedium,
+			TextSize = 12,
+			AutoButtonColor = false,
+			LayoutOrder = index,
+		}, row)
+		corner(button, 6)
+		outline(button, COLORS.line, 1)
+		connect(button.MouseButton1Click, function()
+			spec[2](button)
+		end)
+		buttons[index] = button
+	end
+
+	return buttons
 end
 
 ---A full width button.
@@ -2949,51 +2833,56 @@ end
 ---@param callback function
 ---@return TextButton
 function Gui.button(body, text, callback)
-	local row = create("Frame", { Size = UDim2.new(1, 0, 0, 44), BackgroundTransparency = 1, LayoutOrder = Gui.nextOrder(body) }, body)
-	local button = create("TextButton", {
-		Position = UDim2.fromOffset(14, 6),
-		Size = UDim2.new(1, -28, 1, -12),
-		BackgroundColor3 = COLORS.accent,
-		BackgroundTransparency = 0.25,
-		BorderSizePixel = 0,
-		Text = text,
-		TextColor3 = COLORS.ink,
-		Font = Enum.Font.GothamMedium,
-		TextSize = 13,
-		AutoButtonColor = false,
-	}, row)
-	corner(button, 8)
-	connect(button.MouseButton1Click, function()
-		callback(button)
-	end)
-
-	return button
+	return Gui.buttons(body, { { text, callback } })[1]
 end
 
----A small heading in the sidebar that starts a group of tabs.
----@param text string
-function Gui.sidebarHeader(text)
-	local header = label(Gui.sidebar, {
-		Size = UDim2.new(1, 0, 0, 28),
-		Text = text,
-		TextColor3 = COLORS.dim,
-		Font = Enum.Font.Gotham,
-		TextSize = 11,
-		LayoutOrder = Gui.nextOrder(Gui.sidebar),
-	})
-	create("UIPadding", { PaddingLeft = UDim.new(0, 14) }, header)
-end
-
----Add a tab with a page of two columns.
+---Add a tab to the header. Its first sub page is returned; `wide` pages have one column across the whole width.
 ---@param name string
+---@param subName string?
+---@param wide boolean?
 ---@return table
-function Gui.addTab(name)
-	local scroller = create("ScrollingFrame", {
-		Position = UDim2.fromOffset(Gui.contentX, 46),
-		Size = UDim2.new(1, -(Gui.contentX + 12), 1, -56),
+function Gui.addTab(name, subName, wide)
+	local button = create("TextButton", {
+		Size = UDim2.fromOffset(0, 26),
+		AutomaticSize = Enum.AutomaticSize.X,
+		BackgroundColor3 = COLORS.field,
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		ScrollBarThickness = 3,
+		Text = name,
+		TextColor3 = COLORS.dim,
+		Font = Enum.Font.GothamMedium,
+		TextSize = 12,
+		AutoButtonColor = false,
+		LayoutOrder = #Gui.tabs + 1,
+	}, Gui.tabBar)
+	corner(button, 6)
+	create("UIPadding", { PaddingLeft = UDim.new(0, 11), PaddingRight = UDim.new(0, 11) }, button)
+
+	local subBar = create("Frame", { Position = UDim2.fromOffset(0, 44), Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1, Visible = false }, Gui.window)
+	create("UIPadding", { PaddingLeft = UDim.new(0, 16) }, subBar)
+	create("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 18), SortOrder = Enum.SortOrder.LayoutOrder }, subBar)
+
+	local tab = { name = name, button = button, subBar = subBar, subs = {}, wide = wide }
+	table.insert(Gui.tabs, tab)
+	connect(button.MouseButton1Click, function()
+		Gui.select(name)
+	end)
+
+	return Gui.addSub(tab, subName or name)
+end
+
+---Add a sub page to a tab: a heading under the header and a page of two columns.
+---@param tab table The tab, or one of its pages.
+---@param name string
+---@return table
+function Gui.addSub(tab, name)
+	tab = tab.tab or tab
+	local scroller = create("ScrollingFrame", {
+		Position = UDim2.fromOffset(12, 48),
+		Size = UDim2.new(1, -24, 1, -80),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 2,
 		ScrollBarImageColor3 = COLORS.line,
 		CanvasSize = UDim2.new(),
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
@@ -3001,56 +2890,75 @@ function Gui.addTab(name)
 	}, Gui.window)
 
 	local columns = {}
-	for index = 1, 2 do
+	for index = 1, tab.wide and 1 or 2 do
 		local column = create("Frame", {
-			Position = UDim2.new((index - 1) * 0.5, index == 2 and 6 or 0, 0, 0),
-			Size = UDim2.new(0.5, -6, 0, 0),
+			Position = tab.wide and UDim2.new() or UDim2.new((index - 1) * 0.5, index == 2 and 4 or 0, 0, 0),
+			Size = tab.wide and UDim2.new(1, -4, 0, 0) or UDim2.new(0.5, -4, 0, 0),
 			AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundTransparency = 1,
 		}, scroller)
-		create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 10) }, column)
+		create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 8) }, column)
 		columns[index] = column
 	end
 
-	local button = create("TextButton", {
-		Size = UDim2.new(1, 0, 0, 32),
-		BackgroundColor3 = COLORS.panel,
+	local text = create("TextButton", {
+		Size = UDim2.fromOffset(0, 28),
+		AutomaticSize = Enum.AutomaticSize.X,
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		Text = "",
+		Text = name,
+		TextColor3 = COLORS.dim,
+		Font = Enum.Font.GothamMedium,
+		TextSize = 12,
 		AutoButtonColor = false,
-		LayoutOrder = Gui.nextOrder(Gui.sidebar),
-	}, Gui.sidebar)
-	corner(button, 7)
-	local bar = create("Frame", {
-		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, 0, 0.5, 0),
-		Size = UDim2.fromOffset(3, 18),
-		BackgroundColor3 = COLORS.accent,
-		BorderSizePixel = 0,
-		Visible = false,
-	}, button)
-	corner(bar, 2)
-	local text = label(button, { Position = UDim2.fromOffset(16, 0), Size = UDim2.new(1, -20, 1, 0), Text = name, TextColor3 = COLORS.dim })
+		LayoutOrder = #tab.subs + 1,
+	}, tab.subBar)
+	local line = create("Frame", { Position = UDim2.new(0, 0, 1, -3), Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = COLORS.accent, BorderSizePixel = 0, Visible = false }, text)
+	corner(line, 1)
 
-	local page = { name = name, scroller = scroller, columns = columns, button = button, bar = bar, text = text }
-	table.insert(Gui.pages, page)
-	connect(button.MouseButton1Click, function()
-		Gui.select(name)
+	local page = { name = name, tab = tab, wide = tab.wide, scroller = scroller, columns = columns, text = text, line = line }
+	table.insert(tab.subs, page)
+	connect(text.MouseButton1Click, function()
+		Gui.selectSub(tab, page)
 	end)
 
 	return page
 end
 
----Show one page.
+---Show one sub page of a tab.
+---@param tab table
+---@param page table
+function Gui.selectSub(tab, page)
+	tab.current = page
+	for _, sub in ipairs(tab.subs) do
+		local selected = sub == page
+		sub.scroller.Visible = selected
+		sub.line.Visible = selected
+		sub.text.TextColor3 = selected and COLORS.ink or COLORS.dim
+	end
+end
+
+---Show one tab.
 ---@param name string
 function Gui.select(name)
-	for _, page in ipairs(Gui.pages) do
-		local selected = page.name == name
-		page.scroller.Visible = selected
-		page.bar.Visible = selected
-		page.text.TextColor3 = selected and COLORS.text or COLORS.dim
-		tweenService:Create(page.button, TweenInfo.new(0.12), { BackgroundTransparency = selected and 0.1 or 1 }):Play()
+	for _, tab in ipairs(Gui.tabs) do
+		local selected = tab.name == name
+		local sections = #tab.subs > 1
+		tab.button.BackgroundTransparency = selected and 0 or 1
+		tab.button.TextColor3 = selected and COLORS.accent or COLORS.dim
+		tab.subBar.Visible = selected and sections
+		for _, sub in ipairs(tab.subs) do
+			sub.scroller.Position = UDim2.fromOffset(12, sections and 76 or 48)
+			sub.scroller.Size = UDim2.new(1, -24, 1, sections and -108 or -80)
+			if not selected then
+				sub.scroller.Visible = false
+			end
+		end
+
+		if selected then
+			Gui.selectSub(tab, tab.current or tab.subs[1])
+			Gui.footer.Text = tab.name
+		end
 	end
 end
 
@@ -3060,49 +2968,11 @@ function Gui.setOpen(open)
 	Gui.window.Visible = open
 end
 
----The picture behind the window: one of your own in the folder, or the one inside the script.
----@return string?
-local function backgroundAsset()
-	local decode = (crypt and crypt.base64decode) or base64decode
-	if not (isfile and getcustomasset) then
-		return nil
-	end
-
-	for _, extension in ipairs({ "png", "jpg", "jpeg" }) do
-		local path = CONFIG_FOLDER .. "/background." .. extension
-		if isfile(path) then
-			local ok, asset = pcall(getcustomasset, path)
-			if ok then
-				return asset
-			end
-		end
-	end
-
-	if not (writefile and decode) then
-		return nil
-	end
-
-	pcall(makefolder, CONFIG_FOLDER)
-	local path = CONFIG_FOLDER .. "/art_bg_1.jpg"
-	local wrote = pcall(function()
-		if not isfile(path) then
-			writefile(path, decode(ART.bg))
-		end
-	end)
-	if not wrote then
-		return nil
-	end
-
-	local ok, asset = pcall(getcustomasset, path)
-	return ok and asset or nil
-end
-
 ---Build the window.
 function Gui.build()
 	local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
-	local width = math.clamp(viewport.X - 40, 460, 780)
-	local height = math.clamp(viewport.Y - 110, 320, 470)
-	local sideWidth = 168
+	local width = math.clamp(viewport.X - 40, 500, 660)
+	local height = math.clamp(viewport.Y - 110, 320, 430)
 
 	Gui.gui = create("ScreenGui", { Name = "Owera", ResetOnSpawn = false, IgnoreGuiInset = true, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 100 })
 	Gui.gui.Parent = (gethui and gethui()) or coreGui
@@ -3116,85 +2986,39 @@ function Gui.build()
 		ClipsDescendants = true,
 		Active = true,
 	}, Gui.gui)
-	corner(Gui.window, 12)
+	corner(Gui.window, 10)
 	outline(Gui.window, COLORS.line, 1)
 
-	-- The picture sits behind the pages, darkened and fading in from the sidebar, so the cards stay readable.
-	local asset = backgroundAsset()
-	if asset then
-		local picture = create("ImageLabel", {
-			Position = UDim2.fromOffset(sideWidth, 0),
-			Size = UDim2.new(1, -sideWidth, 1, 0),
-			BackgroundTransparency = 1,
-			Image = asset,
-			ImageColor3 = Color3.fromRGB(150, 150, 160),
-			ImageTransparency = 0.3,
-			ScaleType = Enum.ScaleType.Crop,
-			ZIndex = 0,
-		}, Gui.window)
-		create("UIGradient", {
-			Transparency = NumberSequence.new({
-				NumberSequenceKeypoint.new(0, 1),
-				NumberSequenceKeypoint.new(0.3, 0.45),
-				NumberSequenceKeypoint.new(1, 0),
-			}),
-		}, picture)
-		create("Frame", {
-			Position = UDim2.fromOffset(sideWidth, 0),
-			Size = UDim2.new(1, -sideWidth, 1, 0),
-			BackgroundColor3 = COLORS.bg,
-			BackgroundTransparency = 0.4,
-			BorderSizePixel = 0,
-			ZIndex = 0,
-		}, Gui.window)
-	end
-
-	-- The sidebar is solid and a shade darker than the pages.
-	create("Frame", { Size = UDim2.new(0, sideWidth, 1, 0), BackgroundColor3 = COLORS.side, BorderSizePixel = 0 }, Gui.window)
-	create("Frame", { Position = UDim2.fromOffset(sideWidth, 0), Size = UDim2.new(0, 1, 1, 0), BackgroundColor3 = COLORS.line, BorderSizePixel = 0 }, Gui.window)
-
-	local brand = label(Gui.window, {
-		Position = UDim2.fromOffset(20, 16),
-		Size = UDim2.fromOffset(sideWidth - 30, 28),
-		Text = 'Owera<font color="#BE7890">.</font>',
+	-- The header carries the name, the tabs and the close button, and drags the window.
+	local header = create("Frame", { Size = UDim2.new(1, 0, 0, 44), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, Active = true }, Gui.window)
+	create("UIGradient", { Color = ColorSequence.new(COLORS.head, COLORS.bg) }, header)
+	create("Frame", { Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = COLORS.line, BorderSizePixel = 0 }, header)
+	label(header, {
+		Position = UDim2.fromOffset(16, 0),
+		Size = UDim2.fromOffset(80, 44),
+		Text = 'Owera<font color="#6C9CFA">.</font>',
 		RichText = true,
-		TextScaled = true,
-	})
-	create("UITextSizeConstraint", { MaxTextSize = 24, MinTextSize = 12 }, brand)
-	label(Gui.window, {
-		Position = UDim2.fromOffset(21, 46),
-		Size = UDim2.fromOffset(sideWidth - 30, 12),
-		Text = "AUTO BLOCK",
-		TextColor3 = COLORS.dim,
-		Font = Enum.Font.Gotham,
-		TextSize = 9,
+		TextColor3 = COLORS.ink,
+		Font = Enum.Font.GothamBold,
+		TextSize = 15,
 	})
 
-	-- The top strip drags the window; the close button sits at its right.
-	local titleBar = create("Frame", {
-		Position = UDim2.fromOffset(sideWidth + 1, 0),
-		Size = UDim2.new(1, -(sideWidth + 1), 0, 40),
-		BackgroundTransparency = 1,
-		Active = true,
-	}, Gui.window)
 	local closeButton = create("TextButton", {
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -10, 0, 8),
-		Size = UDim2.fromOffset(26, 26),
-		BackgroundColor3 = COLORS.field,
-		BackgroundTransparency = 0.1,
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -10, 0.5, 0),
+		Size = UDim2.fromOffset(24, 24),
+		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Text = "x",
 		TextColor3 = COLORS.dim,
 		Font = Enum.Font.GothamBold,
 		TextSize = 13,
 		AutoButtonColor = false,
-	}, titleBar)
-	corner(closeButton, 13)
+	}, header)
 	connect(closeButton.MouseButton1Click, function()
 		Gui.setOpen(false)
 	end)
-	connect(titleBar.InputBegan, function(input)
+	connect(header.InputBegan, function(input)
 		if isPointer(input) then
 			local start = input.Position
 			local origin = Gui.window.Position
@@ -3205,19 +3029,30 @@ function Gui.build()
 		end
 	end)
 
-	-- The tabs, in two groups.
-	Gui.sidebar = create("Frame", {
-		Position = UDim2.fromOffset(8, 74),
-		Size = UDim2.new(0, sideWidth - 16, 1, -90),
+	Gui.tabBar = create("Frame", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -40, 0.5, 0),
+		Size = UDim2.fromOffset(0, 26),
+		AutomaticSize = Enum.AutomaticSize.X,
 		BackgroundTransparency = 1,
-	}, Gui.window)
-	create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 3) }, Gui.sidebar)
-	Gui.contentX = sideWidth + 14
+	}, header)
+	create("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, Gui.tabBar)
 
-	-- Features.
-	Gui.sidebarHeader("Features")
-	local combat = Gui.addTab("Combat")
+	-- The footer names the tab and carries the version.
+	local footer = create("Frame", { AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1 }, Gui.window)
+	create("Frame", { Size = UDim2.new(1, 0, 0, 1), BackgroundColor3 = COLORS.line, BorderSizePixel = 0 }, footer)
+	Gui.footer = label(footer, { Position = UDim2.fromOffset(14, 0), Size = UDim2.new(0.5, 0, 1, 0), Text = "", TextColor3 = COLORS.accent, TextSize = 11 })
+	label(footer, {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -14, 0, 0),
+		Size = UDim2.new(0.5, 0, 1, 0),
+		Text = "v" .. VERSION,
+		TextColor3 = COLORS.dim,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		TextSize = 11,
+	})
 
+	-- Combat.
 	local studs = function(value)
 		return value .. " studs"
 	end
@@ -3225,7 +3060,7 @@ function Gui.build()
 		return value .. " ms"
 	end
 
-	-- Left column: the features. Right column: what they are tuned by.
+	local combat = Gui.addTab("Combat", "Auto Block")
 	local main = Gui.panel(combat, "Auto Block", 1)
 	Gui.toggle(main, "Auto Block", "Block an enemy's move the moment it shows", "autoBlock")
 	Gui.keybind(main, "Toggle key", nil, "keyAutoBlock")
@@ -3236,71 +3071,129 @@ function Gui.build()
 	Gui.toggle(main, "Barrage block", "Hold block through a barrage", "barrageBlock")
 	Gui.toggle(main, "Dash predict", "Block dashes coming at you", "dashPredict")
 
-	local side = Gui.panel(combat, "Side Dash M1", 1)
+	local ranges = Gui.panel(combat, "Ranges and timing", 2)
+	Gui.slider(ranges, "Block range", "Any M1 inside it is blocked", "blockRange", 5, 20, 1, studs)
+	Gui.slider(ranges, "Chase range", "M1s from enemies coming at you", "chaseRange", 9, 30, 1, studs)
+	Gui.slider(ranges, "Hold", "How long block stays up for an M1", "blockHold", 100, 500, 10, milliseconds)
+	Gui.slider(ranges, "Ping lead cap", "The furthest ahead ping compensation looks", "lagMax", 0, 200, 10, milliseconds)
+
+	local dashes = Gui.addSub(combat, "Side Dash M1")
+	local side = Gui.panel(dashes, "Side Dash M1", 1)
 	Gui.toggle(side, "Side Dash M1", "M1 a side dash the moment it starts, close or far", "sideM1")
 	Gui.keybind(side, "Toggle key", nil, "keySideM1")
 
-	local shove = Gui.panel(combat, "Shove M1", 1)
-	Gui.toggle(shove, "Shove M1", "M1 a shove the moment it starts at you", "shoveM1")
+	local close = Gui.panel(dashes, "Close", 1)
+	Gui.toggle(close, "Close mode", "Any side dash this near is answered, aimed or not", "closeMode")
+	Gui.slider(close, "Close range", "How near counts as close", "closeRange", 3, 40, 1, studs)
+	Gui.slider(close, "Close delay", "Wait before the M1, 0 is the same frame", "closeDelay", 0, 300, 10, milliseconds)
 
-	local bdc = Gui.panel(combat, "BDC M1", 1)
+	local far = Gui.panel(dashes, "Far", 2)
+	Gui.toggle(far, "Far mode", "A side dash coming your way from further off", "farMode")
+	Gui.slider(far, "Far range", "How far off a dash is answered", "farRange", 10, 60, 1, studs)
+	Gui.slider(far, "Far delay", "Wait before the M1, 0 is the same frame", "farDelay", 0, 300, 10, milliseconds)
+
+	local moves = Gui.addSub(combat, "Moves")
+	local shove = Gui.panel(moves, "Shove M1", 1)
+	Gui.toggle(shove, "Shove M1", "M1 a shove the moment it starts at you", "shoveM1")
+	Gui.slider(shove, "Delay", "Wait before the M1", "shoveDelay", 50, 400, 10, milliseconds)
+
+	local bdc = Gui.panel(moves, "BDC M1", 1)
 	Gui.toggle(bdc, "BDC M1", "M1 the moment a backdash cancel starts", "bdcM1")
 	Gui.keybind(bdc, "Toggle key", nil, "keyBdcM1")
 	Gui.slider(bdc, "Reach", "M1 only when the enemy will be this close as it lands", "bdcReach", 4, 30, 1, studs)
 
-	local ranges = Gui.panel(combat, "Auto Block ranges", 2)
-	Gui.slider(ranges, "Block range", "Any M1 inside it is blocked", "blockRange", 5, 20, 1, studs)
-	Gui.slider(ranges, "Chase range", "M1s from enemies coming at you", "chaseRange", 9, 30, 1, studs)
-
-	local close = Gui.panel(combat, "Side Dash M1: close", 2)
-	Gui.toggle(close, "Close mode", "Any side dash this near is answered, aimed or not", "closeMode")
-	Gui.slider(close, "Close range", "How near counts as close", "closeRange", 3, 40, 1, studs)
-
-	local far = Gui.panel(combat, "Side Dash M1: far", 2)
-	Gui.toggle(far, "Far mode", "A side dash coming your way from further off", "farMode")
-	Gui.slider(far, "Far range", "How far off a dash is answered", "farRange", 10, 60, 1, studs)
-
-	local consec = Gui.panel(combat, "Consecutive Block", 2)
+	local consec = Gui.panel(moves, "Consecutive Block", 2)
 	Gui.toggle(consec, "Consecutive Block", "Block while a set of punches lasts, let go when it ends", "consecBlock")
 	Gui.slider(consec, "Block chance", "Chance to answer a set of punches", "consecChance", 0, 100, 5, function(value)
 		return value .. "%"
 	end)
 
-	local timings = Gui.addTab("Timings")
-	local blockTimes = Gui.panel(timings, "Auto Block", 1)
-	Gui.slider(blockTimes, "Hold", "How long block stays up for an M1", "blockHold", 100, 500, 10, milliseconds)
-	Gui.slider(blockTimes, "Ping lead cap", "The furthest ahead ping compensation looks", "lagMax", 0, 200, 10, milliseconds)
-
-	local sideTimes = Gui.panel(timings, "Side Dash M1", 1)
-	Gui.slider(sideTimes, "Close delay", "Wait before the M1, 0 is the same frame", "closeDelay", 0, 300, 10, milliseconds)
-	Gui.slider(sideTimes, "Far delay", "Wait before the M1, 0 is the same frame", "farDelay", 0, 300, 10, milliseconds)
-
-	local shoveTimes = Gui.panel(timings, "Shove M1", 2)
-	Gui.slider(shoveTimes, "Delay", "Wait before the M1", "shoveDelay", 50, 400, 10, milliseconds)
-
-	local debugTimes = Gui.panel(timings, "Timing log", 2)
-	Gui.toggle(debugTimes, "Log side dash timings", "Print one line per side dash to the console: seen, sent, hit, ping", "timingLog")
-
-	local compTab = Gui.addTab("Comp")
-
+	-- Comp.
 	local tenths = function(value)
 		return string.format("%.1f s", value / 10)
 	end
 
+	local compTab = Gui.addTab("Comp", "Loop Dash")
 	local loopV2 = Gui.panel(compTab, "Loop Dash V2", 1)
 	Gui.toggle(loopV2, "Loop Dash V2", "After your uppercut, jump, dash and lock onto the nearest enemy", "loopV2")
 	Gui.toggle(loopV2, "Jump assist", "A higher, surer jump", "loopV2Jump")
 	Gui.slider(loopV2, "Jump height", nil, "loopV2JumpHeight", 10, 100, 1, function(value)
 		return tostring(value)
 	end)
-	Gui.slider(loopV2, "Delay", "Wait after the uppercut", "loopV2Delay", 0, 10, 1, tenths)
-	Gui.slider(loopV2, "First flick delay", "Wait between the dash and the lock", "loopV2Flick", 0, 10, 1, tenths)
-	Gui.slider(loopV2, "Smoothness", "How fast the turn toward the enemy is", "loopV2Smooth", 1, 1000, 10, function(value)
+
+	local loopTiming = Gui.panel(compTab, "Loop Dash timing", 2)
+	Gui.slider(loopTiming, "Delay", "Wait after the uppercut", "loopV2Delay", 0, 10, 1, tenths)
+	Gui.slider(loopTiming, "First flick delay", "Wait between the dash and the lock", "loopV2Flick", 0, 10, 1, tenths)
+	Gui.slider(loopTiming, "Smoothness", "How fast the turn toward the enemy is", "loopV2Smooth", 1, 1000, 10, function(value)
 		return tostring(value)
 	end)
 
+	-- Timings: the side dash log, nothing else.
+	local timings = Gui.addTab("Timings", "Side Dash", true)
+	local logBody = Gui.panel(timings, "Side Dash log", 1)
+	Gui.toggle(logBody, "Log side dash timings", "One line per side dash: decide, send, hit and ping", "timingLog")
+
+	local function redrawLog() end
+	Gui.buttons(logBody, {
+		{ "Copy", function()
+			if #Timing.lines == 0 then
+				Gui.notify("Nothing to copy")
+			elseif setclipboard then
+				setclipboard(table.concat(Timing.lines, "\n"))
+				Gui.notify("Copied " .. #Timing.lines .. " lines")
+			else
+				Gui.notify("No clipboard here")
+			end
+		end },
+		{ "Clear", function()
+			table.clear(Timing.lines)
+			redrawLog()
+			Gui.notify("Log cleared")
+		end },
+	})
+
+	local viewRow = create("Frame", { Size = UDim2.new(1, 0, 0, 190), BackgroundTransparency = 1, LayoutOrder = Gui.nextOrder(logBody) }, logBody)
+	create("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), PaddingBottom = UDim.new(0, 6) }, viewRow)
+	local logBox = create("ScrollingFrame", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = COLORS.field,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = COLORS.line,
+		CanvasSize = UDim2.new(),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	}, viewRow)
+	corner(logBox, 6)
+	outline(logBox, COLORS.line, 1)
+	local logText = label(logBox, {
+		Position = UDim2.fromOffset(8, 6),
+		Size = UDim2.new(1, -16, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		TextWrapped = true,
+		TextYAlignment = Enum.TextYAlignment.Top,
+		Font = Enum.Font.Code,
+		TextSize = 11,
+	})
+
+	redrawLog = function()
+		if #Timing.lines == 0 then
+			logText.Text = "No timings yet. Turn the log on and side dash an enemy."
+			logText.TextColor3 = COLORS.dim
+			return
+		end
+
+		logText.Text = table.concat(Timing.lines, "\n")
+		logText.TextColor3 = COLORS.text
+		task.defer(function()
+			logBox.CanvasPosition = Vector2.new(0, logBox.AbsoluteCanvasSize.Y)
+		end)
+	end
+
+	Timing.onChange = redrawLog
+	redrawLog()
+
 	-- Whitelist: players the features ignore.
-	local whitelist = Gui.addTab("Whitelist")
+	local whitelist = Gui.addTab("Whitelist", "Players")
 
 	local friendBody = Gui.panel(whitelist, "Friends", 1)
 	Gui.toggle(friendBody, "Friend check", "Ignore everyone on your friends list", "whitelistFriends")
@@ -3394,9 +3287,8 @@ function Gui.build()
 	Gui.bindRefresh("whitelistFriends", paintRows)
 	Whitelist.redraw()
 
-	-- Utility.
-	Gui.sidebarHeader("Utility")
-	local settings = Gui.addTab("Settings")
+	-- Settings.
+	local settings = Gui.addTab("Settings", "General")
 	local menu = Gui.panel(settings, "Menu", 1)
 	Gui.keybind(menu, "Menu key", nil, "keyMenu")
 	local confirming = false
