@@ -1,23 +1,18 @@
 -- Owera: Auto Block, built from two sources. The markers the game puts into a fighter's character while it acts (the
 -- KittyWare hub), and the animation lists (Auto Tech). Each can be switched on or off on its own.
--- v0.3.4 — window starts visible (was hidden behind RightShift toggle), enemy connection cleanup in detach,
--- idempotency guard, clean ending.
+-- v0.3.5 — mobile-fit GUI (UIScale), close button + left-edge reopen button, touch-capable drag from title band.
 
--- Check for table that is shared between executions.
 if not shared then
 	return warn("No shared, no script.")
 end
 
--- Module table.
 local Owera = {}
 
--- A second execution replaces the first instead of running beside it.
 if shared.Owera then
 	pcall(shared.Owera.detach)
 end
 
--- Constants.
-local VERSION = "0.3.4"
+local VERSION = "0.3.5"
 local CONFIG_FOLDER = "owera"
 local CONFIG_FILE = CONFIG_FOLDER .. "/config.json"
 local BLOCK_KEY = Enum.KeyCode.F
@@ -65,99 +60,38 @@ local IGNORE_IDS = {
 }
 
 local SWING_IDS = {
-	[10469493270] = true,
-	[10469630950] = true,
-	[10469639222] = true,
-	[10469643643] = true,
-	[13532562418] = true,
-	[13532600125] = true,
-	[13532604085] = true,
-	[13294471966] = true,
-	[13491635433] = true,
-	[13296577783] = true,
-	[13295919399] = true,
-	[13295936866] = true,
-	[13370310513] = true,
-	[13390230973] = true,
-	[13378751717] = true,
-	[13378708199] = true,
-	[14004222985] = true,
-	[13997092940] = true,
-	[14001963401] = true,
-	[14136436157] = true,
-	[15259161390] = true,
-	[15240216931] = true,
-	[15240176873] = true,
-	[15162694192] = true,
-	[16515503507] = true,
-	[16515520431] = true,
-	[16515448089] = true,
-	[16552234590] = true,
-	[17889458563] = true,
-	[17889461810] = true,
-	[17889471098] = true,
-	[17889290569] = true,
-	[123005629431309] = true,
-	[100059874351664] = true,
-	[104895379416342] = true,
+	[10469493270] = true, [10469630950] = true, [10469639222] = true, [10469643643] = true,
+	[13532562418] = true, [13532600125] = true, [13532604085] = true, [13294471966] = true,
+	[13491635433] = true, [13296577783] = true, [13295919399] = true, [13295936866] = true,
+	[13370310513] = true, [13390230973] = true, [13378751717] = true, [13378708199] = true,
+	[14004222985] = true, [13997092940] = true, [14001963401] = true, [14136436157] = true,
+	[15259161390] = true, [15240216931] = true, [15240176873] = true, [15162694192] = true,
+	[16515503507] = true, [16515520431] = true, [16515448089] = true, [16552234590] = true,
+	[17889458563] = true, [17889461810] = true, [17889471098] = true, [17889290569] = true,
+	[123005629431309] = true, [100059874351664] = true, [104895379416342] = true,
 }
 
 local SHORT_IDS = {
-	[13380255751] = true,
-	[134775406437626] = true,
+	[13380255751] = true, [134775406437626] = true,
 }
 
 local LONG_IDS = {
-	[10468665991] = true,
-	[10466974800] = true,
-	[10471336737] = true,
-	[12510170988] = true,
-	[12272894215] = true,
-	[12296882427] = true,
-	[12307656616] = true,
-	[101588604872680] = true,
-	[105442749844047] = true,
-	[109617620932970] = true,
-	[131820095363270] = true,
-	[135289891173395] = true,
-	[125955606488863] = true,
-	[12534735382] = true,
-	[12502664044] = true,
-	[12509505723] = true,
-	[12618271998] = true,
-	[12684390285] = true,
-	[13376869471] = true,
-	[13294790250] = true,
-	[13376962659] = true,
-	[13501296372] = true,
-	[13556985475] = true,
-	[145162735010] = true,
-	[14046756619] = true,
-	[14299135500] = true,
-	[14351441234] = true,
-	[15290930205] = true,
-	[15145462680] = true,
-	[15295895753] = true,
-	[15295336270] = true,
-	[16139108718] = true,
-	[16515850153] = true,
-	[16431491215] = true,
-	[16597322398] = true,
-	[16597912086] = true,
-	[17799224866] = true,
-	[17838006839] = true,
-	[17857788598] = true,
-	[18179181663] = true,
-	[113166426814229] = true,
-	[116753755471636] = true,
-	[116153572280464] = true,
-	[114095570398448] = true,
+	[10468665991] = true, [10466974800] = true, [10471336737] = true, [12510170988] = true,
+	[12272894215] = true, [12296882427] = true, [12307656616] = true, [101588604872680] = true,
+	[105442749844047] = true, [109617620932970] = true, [131820095363270] = true, [135289891173395] = true,
+	[125955606488863] = true, [12534735382] = true, [12502664044] = true, [12509505723] = true,
+	[12618271998] = true, [12684390285] = true, [13376869471] = true, [13294790250] = true,
+	[13376962659] = true, [13501296372] = true, [13556985475] = true, [145162735010] = true,
+	[14046756619] = true, [14299135500] = true, [14351441234] = true, [15290930205] = true,
+	[15145462680] = true, [15295895753] = true, [15295336270] = true, [16139108718] = true,
+	[16515850153] = true, [16431491215] = true, [16597322398] = true, [16597912086] = true,
+	[17799224866] = true, [17838006839] = true, [17857788598] = true, [18179181663] = true,
+	[113166426814229] = true, [116753755471636] = true, [116153572280464] = true, [114095570398448] = true,
 	[77509627104305] = true,
 }
 
 local SIDE_IDS = {
-	[10480793962] = true,
-	[10480796021] = true,
+	[10480793962] = true, [10480796021] = true,
 }
 
 local BACK_IDS = {
@@ -169,7 +103,6 @@ local function setOf(names)
 	for _, name in ipairs(names) do
 		set[name] = true
 	end
-
 	return set
 end
 
@@ -192,11 +125,9 @@ local STATUS_KIND = { M1ing = "M1", NoBlock = "NOBLOCK" }
 for name in pairs(INTERRUPT_MOVES) do
 	STATUS_KIND[name] = "INTERRUPT"
 end
-
 for name in pairs(BARRAGE_MOVES) do
 	STATUS_KIND[name] = "BARRAGE"
 end
-
 for name in pairs(DASH_FLAGS) do
 	STATUS_KIND[name] = "DASH"
 end
@@ -253,34 +184,15 @@ local generation = 0
 local detached = false
 
 local Settings = {
-	autoBlock = false,
-	markers = true,
-	animations = true,
-	blockRange = 9,
-	chaseRange = 15,
-	animDistance = 20,
-	blockHold = 250,
-	barrageBlock = true,
-	dashPredict = false,
-	autoM1 = false,
-	faceAttacker = true,
-	shoveM1 = false,
-	shoveDelay = 100,
-	consecBlock = false,
-	consecChance = 100,
-	sideM1 = false,
-	bdcM1 = false,
-	bdcReach = 12,
-	closeMode = true,
-	closeRange = 15,
-	closeDelay = 0,
-	farMode = false,
-	farRange = 40,
-	farDelay = 0,
-	keyMenu = "RightShift",
-	keyAutoBlock = "None",
-	keySideM1 = "None",
-	keyBdcM1 = "None",
+	autoBlock = false, markers = true, animations = true,
+	blockRange = 9, chaseRange = 15, animDistance = 20, blockHold = 250,
+	barrageBlock = true, dashPredict = false, autoM1 = false, faceAttacker = true,
+	shoveM1 = false, shoveDelay = 100,
+	consecBlock = false, consecChance = 100,
+	sideM1 = false, bdcM1 = false, bdcReach = 12,
+	closeMode = true, closeRange = 15, closeDelay = 0,
+	farMode = false, farRange = 40, farDelay = 0,
+	keyMenu = "RightShift", keyAutoBlock = "None", keySideM1 = "None", keyBdcM1 = "None",
 }
 
 local DEFAULTS = {}
@@ -289,17 +201,10 @@ for key, value in pairs(Settings) do
 end
 
 local RANGES = {
-	blockRange = { 5, 20 },
-	chaseRange = { 9, 30 },
-	animDistance = { 5, 30 },
-	blockHold = { 100, 500 },
-	shoveDelay = { 50, 400 },
-	consecChance = { 0, 100 },
-	bdcReach = { 4, 30 },
-	closeRange = { 3, 40 },
-	closeDelay = { 0, 300 },
-	farRange = { 10, 60 },
-	farDelay = { 0, 300 },
+	blockRange = { 5, 20 }, chaseRange = { 9, 30 }, animDistance = { 5, 30 },
+	blockHold = { 100, 500 }, shoveDelay = { 50, 400 }, consecChance = { 0, 100 },
+	bdcReach = { 4, 30 }, closeRange = { 3, 40 }, closeDelay = { 0, 300 },
+	farRange = { 10, 60 }, farDelay = { 0, 300 },
 }
 
 local Stats = { blocks = 0, afters = 0, interrupts = 0, shoves = 0, consecs = 0, sideM1 = 0, bdc = 0, bdcLast = "none yet", sideLag = "none yet", last = "nothing yet", lastAt = nil }
@@ -327,7 +232,6 @@ local function writeSafe(path, text)
 		if readfile(temp) ~= text then
 			error("the copy did not read back")
 		end
-
 		writefile(path, text)
 		if delfile and isfile(temp) then
 			delfile(temp)
@@ -339,15 +243,12 @@ local function validKey(name)
 	if name == "None" then
 		return true
 	end
-
 	if type(name) ~= "string" then
 		return false
 	end
-
 	local ok, key = pcall(function()
 		return Enum.KeyCode[name]
 	end)
-
 	return ok and key ~= nil
 end
 
@@ -357,7 +258,6 @@ function Config.load()
 	if not (isfile and readfile) then
 		return
 	end
-
 	local data
 	for _, path in ipairs({ CONFIG_FILE, CONFIG_FILE .. ".tmp" }) do
 		if isfile(path) then
@@ -370,11 +270,9 @@ function Config.load()
 			end
 		end
 	end
-
 	if not data then
 		return
 	end
-
 	for key, default in pairs(DEFAULTS) do
 		local value = data[key]
 		local range = RANGES[key]
@@ -394,12 +292,10 @@ function Config.save()
 	if not writefile then
 		return
 	end
-
 	pcall(function()
 		if isfolder and makefolder and not isfolder(CONFIG_FOLDER) then
 			makefolder(CONFIG_FOLDER)
 		end
-
 		local text = httpService:JSONEncode(Settings)
 		if text ~= Config.lastText and writeSafe(CONFIG_FILE, text) then
 			Config.lastText = text
@@ -411,7 +307,6 @@ function Config.queueSave()
 	if Config.queued then
 		return
 	end
-
 	Config.queued = true
 	task.delay(1, function()
 		Config.queued = false
@@ -432,7 +327,6 @@ local function send(payload)
 	if not communicate then
 		return false
 	end
-
 	communicate:FireServer(payload)
 	return true
 end
@@ -456,7 +350,6 @@ local function selfDown()
 	if not humanoid or humanoid.Health <= 0 then
 		return true
 	end
-
 	local ok, state = pcall(humanoid.GetState, humanoid)
 	return ok and DOWN_STATES[state] == true
 end
@@ -472,15 +365,12 @@ function Block.update(now)
 			latest = deadline
 		end
 	end
-
 	if latest > 0 then
 		if not Block.holding and now >= Block.pausedUntil and send(PRESS) then
 			Block.holding = true
 		end
-
 		return
 	end
-
 	if Block.holding then
 		Block.holding = false
 		send(RELEASE)
@@ -503,7 +393,6 @@ function Block.cut(owner, now, force)
 	if Block.holds[owner] == nil then
 		return
 	end
-
 	local floor = Block.floors[owner]
 	if not force and floor and now < floor then
 		Block.holds[owner] = floor
@@ -511,7 +400,6 @@ function Block.cut(owner, now, force)
 		Block.holds[owner] = nil
 		Block.floors[owner] = nil
 	end
-
 	Block.update(now)
 end
 
@@ -545,7 +433,6 @@ local function sendM1(hold, record)
 	if record and firedThisFrame[record] and now - firedThisFrame[record] < 0.02 then
 		return false
 	end
-
 	M1.nextAt = now + math.max(M1_GAP, hold + 0.02)
 	M1.sentAt = now
 	M1.lastEnemy = record
@@ -553,18 +440,15 @@ local function sendM1(hold, record)
 	if record then
 		firedThisFrame[record] = now
 	end
-
 	if Block.holding then
 		Block.holding = false
 		Block.pausedUntil = now + M1_RESUME
 		send(RELEASE)
 	end
-
 	send({ Goal = "LeftClick", Mobile = true })
 	trackDelay(hold, function()
 		send({ Goal = "LeftClickRelease", Mobile = true })
 	end)
-
 	return true
 end
 
@@ -577,7 +461,6 @@ local function hasChild(model, set)
 			return true
 		end
 	end
-
 	return false
 end
 
@@ -586,13 +469,11 @@ local function movingToward(root, myPos)
 	if toMe.Magnitude < 0.01 then
 		return true
 	end
-
 	local direction = toMe.Unit
 	local velocity = root.AssemblyLinearVelocity
 	if velocity.Magnitude >= 0.5 and velocity.Unit:Dot(direction) > 0.1 then
 		return true
 	end
-
 	return root.CFrame.LookVector:Dot(direction) > 0.15
 end
 
@@ -601,7 +482,6 @@ local function answerable(record)
 	if not character or selfDown() or hasChild(character, IGNORE_LOCAL) then
 		return false
 	end
-
 	return record.root.Parent ~= nil and record.humanoid.Health > 0 and not hasChild(record.model, IGNORE_ENEMY)
 end
 
@@ -610,7 +490,6 @@ local function canM1(record)
 	if character and character:FindFirstChild("CanBringUp") then
 		return false
 	end
-
 	return not hasChild(record.model, IGNORE_M1)
 end
 
@@ -626,7 +505,6 @@ local function noteAnswer(record, kind, how)
 	else
 		Stats.blocks += 1
 	end
-
 	Stats.last = record.model.Name .. ", " .. how
 	Stats.lastAt = os.clock()
 end
@@ -642,7 +520,6 @@ function Face.start(root, seconds, now, lead)
 	if not Settings.faceAttacker or not root then
 		return
 	end
-
 	Face.target = root
 	Face.lead = lead or 0
 	Face.untilAt = math.max(Face.untilAt, now + seconds)
@@ -675,29 +552,24 @@ function Face.step(now)
 		end
 		return
 	end
-
 	local target = Face.target
 	if not target then
 		return
 	end
-
 	local character = localPlayer.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if now >= Face.untilAt or not root or not target.Parent then
 		Face.stop()
 		return
 	end
-
 	local position = target.Position
 	if Face.lead > 0 then
 		local ahead = target.AssemblyLinearVelocity * FLAT * Face.lead
 		if ahead.Magnitude > SIDE_LEAD_CAP then
 			ahead = ahead.Unit * SIDE_LEAD_CAP
 		end
-
 		position += ahead
 	end
-
 	local aim = Vector3.new(position.X, root.Position.Y, position.Z)
 	if (aim - root.Position).Magnitude > 0.1 then
 		root.CFrame = CFrame.new(root.Position, aim)
@@ -714,11 +586,9 @@ local function queueAfter(record, at, force)
 	if not Settings.autoM1 and not force then
 		return
 	end
-
 	if force and Settings.sideM1 and record.sideAt and os.clock() - record.sideAt < SIDE_COOLDOWN * 2 then
 		return
 	end
-
 	if not AutoBlock.afters[record] then
 		AutoBlock.afters[record] = { at = at, expiresAt = at + AFTER_WINDOW }
 	end
@@ -750,7 +620,6 @@ local function aimDot(enemyRoot, myPos)
 	if flat.Magnitude < 0.01 or lookFlat.Magnitude < 0.01 then
 		return 1
 	end
-
 	return math.clamp(lookFlat.Unit:Dot(flat.Unit), -1, 1)
 end
 
@@ -758,7 +627,6 @@ local function isAimedAt(enemyRoot, myPos, distance)
 	if distance <= CLOSE_ANY then
 		return true
 	end
-
 	local limit = math.min(AIM_ANGLE + math.atan(HITBOX_HALF / distance), AIM_MAX)
 	return math.acos(aimDot(enemyRoot, myPos)) <= limit
 end
@@ -771,12 +639,10 @@ local function answerShove(record, delay)
 	if not canM1(record) then
 		return true
 	end
-
 	Face.start(record.root, FACE_FOR, os.clock())
 	if not sendM1(M1_HOLD, record) then
 		return false
 	end
-
 	noteAnswer(record, "SHOVE", string.format("shove, %d ms", delay))
 	return true
 end
@@ -785,12 +651,10 @@ local function startShove(record, track, myPos, now)
 	if record.shoveAt and now - record.shoveAt < SHOVE_COOLDOWN then
 		return
 	end
-
 	local distance = (record.root.Position - myPos).Magnitude
 	if distance > MOVE_RANGE or not isAimedAt(record.root, myPos, distance) then
 		return
 	end
-
 	record.shoveAt = now
 	local delay = math.clamp(Settings.shoveDelay, 50, 400)
 	local dueAt = now + delay / 1000
@@ -815,29 +679,23 @@ local function stepConsec(entry, now, myPos)
 	if entry.over or not record.alive or not Settings.consecBlock or not answerable(record) then
 		return true
 	end
-
 	local position = track.TimePosition
 	if not track.IsPlaying or position + 0.03 < entry.lastPos then
 		return true
 	end
-
 	entry.lastPos = position
-
 	local distance = (record.root.Position - myPos).Magnitude
 	if entry.holding then
 		if distance > MOVE_RANGE + CONSEC_LEAVE then
 			return true
 		end
-
 		Block.keep(entry, CONSEC_RENEW, now)
 		Face.start(record.root, CONSEC_RENEW, now)
 		return false
 	end
-
 	if distance > MOVE_RANGE or not isAimedAt(record.root, myPos, distance) then
 		return false
 	end
-
 	entry.holding = true
 	Block.hold(entry, CONSEC_RENEW, now)
 	Face.start(record.root, CONSEC_RENEW, now)
@@ -849,13 +707,11 @@ local function startConsec(record, track, myPos, now)
 	if math.random(100) > math.clamp(Settings.consecChance, 0, 100) then
 		return
 	end
-
 	local entry = { record = record, track = track, lastPos = track.TimePosition, holding = false, over = false }
 	if stepConsec(entry, now, myPos) then
 		Block.cut(entry, now, true)
 		return
 	end
-
 	table.insert(Consec.list, entry)
 	pcall(function()
 		track.Stopped:Once(function()
@@ -874,7 +730,6 @@ function Moves.step(now, myPos)
 			Block.cut(entry, now, true)
 		end
 	end
-
 	if Settings.shoveM1 and myPos then
 		processShove(now)
 	elseif #Shove.list > 0 then
@@ -888,19 +743,16 @@ function Moves.onTrack(record, track, id)
 	if not isShove and not isConsec then
 		return false
 	end
-
 	local myPos = getSelf()
 	if myPos and answerable(record) then
 		local now = os.clock()
 		if isShove then
 			startShove(record, track, myPos, now)
 		end
-
 		if isConsec then
 			startConsec(record, track, myPos, now)
 		end
 	end
-
 	return isConsec
 end
 
@@ -910,7 +762,6 @@ function Moves.reset()
 		entry.over = true
 		Block.cut(entry, now, true)
 	end
-
 	table.clear(Consec.list)
 	table.clear(Shove.list)
 end
@@ -919,7 +770,6 @@ local function startBarrage(record, now)
 	if AutoBlock.barrages[record] then
 		return
 	end
-
 	local entry = { startedAt = now, owner = {} }
 	AutoBlock.barrages[record] = entry
 	Block.hold(entry.owner, RENEW, now)
@@ -930,7 +780,6 @@ end
 local function endBarrage(record, entry, now, answer)
 	Block.cut(entry.owner, now, true)
 	AutoBlock.barrages[record] = nil
-
 	if answer and record.alive and canM1(record) then
 		Face.start(record.root, FACE_FOR, now)
 		if sendM1(M1_HOLD, record) then
@@ -948,7 +797,6 @@ local function stepBarrages(now, myPos)
 			or record.model:FindFirstChild("NoBlock") ~= nil
 			or distance >= BARRAGE_RANGE + BARRAGE_LEAVE
 			or now - entry.startedAt > BARRAGE_CAP
-
 		if over then
 			endBarrage(record, entry, now, Settings.autoBlock and Settings.autoM1 and distance <= Settings.blockRange)
 		elseif now - entry.startedAt >= BARRAGE_GRACE and not record.model:FindFirstChild("Slowed") then
@@ -967,7 +815,6 @@ local function playingSideDash(record)
 			return true
 		end
 	end
-
 	return false
 end
 
@@ -990,11 +837,9 @@ local function pickZone(distance)
 	if Settings.closeMode and distance <= Settings.closeRange then
 		return Settings.closeDelay / 1000, "close"
 	end
-
 	if Settings.farMode and distance <= Settings.farRange then
 		return Settings.farDelay / 1000, "far"
 	end
-
 	return nil, nil
 end
 
@@ -1004,7 +849,6 @@ local function dashDistance(root, myPos)
 	if not velocity then
 		return distance
 	end
-
 	return math.min(distance, (root.Position + velocity * FLAT * SIDE_LOOKAHEAD - myPos).Magnitude)
 end
 
@@ -1013,7 +857,6 @@ local function canSideM1(record)
 	if character and character:FindFirstChild("CanBringUp") then
 		return false
 	end
-
 	return not hasChild(record.model, SIDE_NO_M1)
 end
 
@@ -1022,17 +865,14 @@ local function movingAway(record, myPos)
 	if not velocity then
 		return false
 	end
-
 	local flat = velocity * FLAT
 	if flat.Magnitude < SIDE_BURST_SPEED - 4 then
 		return false
 	end
-
 	local offset = (myPos - record.root.Position) * FLAT
 	if offset.Magnitude < 0.1 then
 		return false
 	end
-
 	return flat:Dot(offset.Unit) < -SIDE_AWAY_SPEED
 end
 
@@ -1040,11 +880,9 @@ local function answerSideImmediate(record, zone, seenAt, age, now)
 	if not Settings.sideM1 or not record.alive or not answerable(record) or not canSideM1(record) then
 		return true
 	end
-
 	local gapClosed = M1.nextAt <= now
 	Face.start(record.root, FACE_FOR, now, SIDE_LEAD)
 	Face.step(now)
-
 	if not gapClosed then
 		pushPending({
 			record = record, zone = zone, seenAt = seenAt, age = age,
@@ -1053,7 +891,6 @@ local function answerSideImmediate(record, zone, seenAt, age, now)
 		})
 		return false
 	end
-
 	if not sendM1(SIDE_HOLD, record) then
 		if M1.nextAt > now then
 			pushPending({
@@ -1064,7 +901,6 @@ local function answerSideImmediate(record, zone, seenAt, age, now)
 		end
 		return false
 	end
-
 	Stats.sideM1 += 1
 	local waited = math.floor((now - seenAt) * 1000 + 0.5)
 	if age then
@@ -1074,7 +910,6 @@ local function answerSideImmediate(record, zone, seenAt, age, now)
 	end
 	Stats.last = record.model.Name .. ", side dash " .. zone
 	Stats.lastAt = now
-
 	AutoBlock.afters[record] = nil
 	return true
 end
@@ -1083,34 +918,27 @@ local function startSide(record, myPos, now, age)
 	if record.sideAt and now - record.sideAt < SIDE_COOLDOWN then
 		return true
 	end
-
 	if isrbxactive and not isrbxactive() then
 		return false
 	end
-
 	local delay, zone = pickZone(dashDistance(record.root, myPos))
 	if not zone then
 		return false
 	end
-
 	if age and age > (zone == "close" and SIDE_CLOSE_WINDOW or SIDE_START_WINDOW) then
 		return true
 	end
-
 	if zone == "far" and (aimDot(record.root, myPos) < SIDE_AIM_DOT or movingAway(record, myPos)) then
 		return false
 	end
-
 	if not answerable(record) then
 		return false
 	end
-
 	record.sideAt = now
 	if delay <= 0 then
 		answerSideImmediate(record, zone, now, age, now)
 		return true
 	end
-
 	pushPending({
 		record = record, zone = zone, dueAt = now + delay, seenAt = now, age = age,
 		expiresAt = now + delay + SIDE_RETRY, immediate = false,
@@ -1124,7 +952,6 @@ local function stepPending(now)
 	for i, item in ipairs(pending) do
 		snapshot[i] = item
 	end
-
 	local toRemove = {}
 	for _, item in ipairs(snapshot) do
 		if now > item.expiresAt or not item.record.alive or not Settings.sideM1 then
@@ -1135,7 +962,6 @@ local function stepPending(now)
 			end
 		end
 	end
-
 	for index = #pending, 1, -1 do
 		if toRemove[pending[index]] then
 			table.remove(pending, index)
@@ -1147,12 +973,10 @@ function SideDash.onTrack(record, track, id)
 	if not Settings.sideM1 or not SIDE_IDS[id] or record.sideDone[track] then
 		return
 	end
-
 	local myPos = getSelf()
 	if not myPos then
 		return
 	end
-
 	if startSide(record, myPos, os.clock(), track.TimePosition) then
 		record.sideDone[track] = true
 	else
@@ -1164,17 +988,14 @@ function SideDash.onMarker(record, instance)
 	if not Settings.sideM1 or not record.ready or not record.alive then
 		return
 	end
-
 	local name = instance.Name
 	if not DASH_FLAGS[name] then
 		return
 	end
-
 	local myPos = getSelf()
 	if not myPos then
 		return
 	end
-
 	local now = os.clock()
 	if name == "SideDash" or playingSideDash(record) then
 		startSide(record, myPos, now, 0)
@@ -1185,24 +1006,18 @@ end
 
 local function burstSideways(record, myPos, now)
 	local root, humanoid = record.root, record.humanoid
-
 	if record.lastHealth and humanoid.Health < record.lastHealth then
 		record.hurtAt = now
 	end
-
 	record.lastHealth = humanoid.Health
-
 	local velocity = root.AssemblyLinearVelocity * FLAT
 	if velocity.Magnitude < 1 and record.motionPos and now > record.motionAt then
 		velocity = (root.Position - record.motionPos) * FLAT / (now - record.motionAt)
 	end
-
 	record.motionPos, record.motionAt = root.Position, now
-
 	local previous = record.planar or velocity
 	local older = record.planarOlder or previous
 	record.planarOlder, record.planar = previous, velocity
-
 	local close = (root.Position - myPos).Magnitude <= (Settings.closeMode and Settings.closeRange or 0) + SIDE_CLOSE_SLACK
 	local keen = record.dashMarkAt and now - record.dashMarkAt < SIDE_MARK_KEEN
 	local speed = keen and SIDE_KEEN_SPEED or (close and SIDE_CLOSE_SPEED or SIDE_BURST_SPEED)
@@ -1210,16 +1025,13 @@ local function burstSideways(record, myPos, now)
 	if velocity.Magnitude < speed or now - (record.hurtAt or 0) <= SIDE_HURT_QUIET then
 		return false
 	end
-
 	if math.max((velocity - previous).Magnitude, (velocity - older).Magnitude) < leap then
 		return false
 	end
-
 	local state = humanoid:GetState()
 	if state == Enum.HumanoidStateType.Ragdoll or state == Enum.HumanoidStateType.FallingDown or state == Enum.HumanoidStateType.PlatformStanding then
 		return false
 	end
-
 	local look = root.CFrame.LookVector * FLAT
 	local along = look.Magnitude >= 0.1 and look.Unit:Dot(velocity.Unit) or 0
 	return math.abs(along) < SIDE_SIDEWAYS
@@ -1230,16 +1042,12 @@ function SideDash.step(now, myPos)
 		if #SideDash.pending > 0 then
 			table.clear(SideDash.pending)
 		end
-
 		return
 	end
-
 	if not myPos then
 		return
 	end
-
 	stepPending(now)
-
 	local closeRange = Settings.closeMode and Settings.closeRange or 0
 	local reach = SIDE_REACH_SLACK + math.max(closeRange, Settings.farMode and Settings.farRange or 0)
 	for model, record in pairs(Enemies.byModel) do
@@ -1254,7 +1062,6 @@ function SideDash.step(now, myPos)
 						record.sideTracks[track] = nil
 					end
 				end
-
 				if distance <= closeRange + SIDE_REACH_SLACK and now - (record.scanAt or 0) >= SIDE_SCAN then
 					record.scanAt = now
 					for _, track in ipairs(record.humanoid:GetPlayingAnimationTracks()) do
@@ -1264,7 +1071,6 @@ function SideDash.step(now, myPos)
 						end
 					end
 				end
-
 				if burstSideways(record, myPos, now) then
 					startSide(record, myPos, now, nil)
 				end
@@ -1284,28 +1090,11 @@ function SideDash.reset()
 end
 
 local Bdc = {
-	active = {},
-	memory = shared.OweraBdc or {},
-	ping = { at = -1, value = 0 },
-	ownHurtAt = 0,
-	ownHealth = nil,
-	speed = 60,
-	WINDOW = 0.4,
-	LATE = 0.35,
-	SLACK = 0.12,
-	CUT = 0.15,
-	TRACK = 25,
-	LENGTH = 0.45,
-	STARTUP = 0.05,
-	LEAD_CAP = 0.4,
-	RETRY = 0.1,
-	COOLDOWN = 0.5,
-	REACTION = 0.3,
-	MIN_SPEED = 33,
-	MIN_JUMP = 18,
-	BACKWARD = -0.6,
-	HURT_QUIET = 0.5,
-	SETTLE = 0.55,
+	active = {}, memory = shared.OweraBdc or {},
+	ping = { at = -1, value = 0 }, ownHurtAt = 0, ownHealth = nil, speed = 60,
+	WINDOW = 0.4, LATE = 0.35, SLACK = 0.12, CUT = 0.15, TRACK = 25,
+	LENGTH = 0.45, STARTUP = 0.05, LEAD_CAP = 0.4, RETRY = 0.1, COOLDOWN = 0.5,
+	REACTION = 0.3, MIN_SPEED = 33, MIN_JUMP = 18, BACKWARD = -0.6, HURT_QUIET = 0.5, SETTLE = 0.55,
 }
 shared.OweraBdc = Bdc.memory
 
@@ -1317,7 +1106,6 @@ function Bdc.lead(now)
 		end)
 		Bdc.ping.value = ok and type(value) == "number" and math.clamp(value / 2000, 0, 0.12) or 0
 	end
-
 	return Bdc.ping.value
 end
 
@@ -1330,19 +1118,16 @@ function Bdc.blocking(model)
 	if model:GetAttribute("Blocking") or model:FindFirstChild("Blocking") then
 		return true
 	end
-
 	local humanoid = model:FindFirstChildOfClass("Humanoid")
 	local animator = humanoid and humanoid:FindFirstChildOfClass("Animator")
 	if not animator then
 		return false
 	end
-
 	for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
 		if string.find(string.lower(track.Name), "block", 1, true) and track.WeightCurrent > 0.1 then
 			return true
 		end
 	end
-
 	return false
 end
 
@@ -1350,13 +1135,11 @@ function Bdc.learn(record, firedAt)
 	if not record.model.Parent or Bdc.blocking(record.model) or hasChild(record.model, SIDE_NO_M1) or Bdc.ownHurtAt >= firedAt then
 		return
 	end
-
 	local memory = Bdc.memory[record.model.Name]
 	if not memory then
 		memory = { bonus = 0, hits = 0, whiffs = 0, clean = 0 }
 		Bdc.memory[record.model.Name] = memory
 	end
-
 	if (record.hurtAt or 0) >= firedAt then
 		memory.hits += 1
 		memory.clean += 1
@@ -1375,22 +1158,18 @@ function Bdc.isMove(record, track, id, now)
 	if BACK_IDS[id] or SIDE_IDS[id] then
 		return false
 	end
-
 	local listed = SWING_IDS[id] or SHORT_IDS[id] or LONG_IDS[id]
 	local action = track.Priority == Enum.AnimationPriority.Action or track.Priority == Enum.AnimationPriority.Action2
 		or track.Priority == Enum.AnimationPriority.Action3 or track.Priority == Enum.AnimationPriority.Action4
 	if not listed and not action then
 		return false
 	end
-
 	if record.model:FindFirstChild("Ragdoll") or hasChild(record.model, IGNORE_ENEMY) then
 		return false
 	end
-
 	if now - (record.hurtAt or 0) < Bdc.REACTION then
 		return false
 	end
-
 	return listed or now - (M1.sentAt or 0) >= Bdc.REACTION
 end
 
@@ -1398,12 +1177,10 @@ function Bdc.confirm(record, how, now, speed)
 	if record.bdcAt and now - record.bdcAt < Bdc.COOLDOWN then
 		return
 	end
-
 	local myPos = getSelf()
 	if not myPos or ((record.root.Position - myPos) * FLAT).Magnitude > Bdc.TRACK then
 		return
 	end
-
 	record.bdcAt = now
 	record.bdcDash = nil
 	local entry = { record = record, how = how, startedAt = now, speed = math.clamp(speed or Bdc.speed, 35, 90) }
@@ -1415,23 +1192,19 @@ function Bdc.advance(entry, now, myPos)
 	local record = entry.record
 	local humanoid, root = record.humanoid, record.root
 	local elapsed = now - entry.startedAt
-
 	local interrupted = (record.hurtAt or 0) > entry.startedAt or record.model:FindFirstChild("Ragdoll")
 	if not Settings.bdcM1 or not record.alive or not root.Parent or humanoid.Health <= 0 or interrupted or elapsed > Bdc.LENGTH + Bdc.RETRY then
 		Bdc.active[record] = nil
 		return
 	end
-
 	if not answerable(record) or not canM1(record) or not canSideM1(record) then
 		return
 	end
-
 	local character = localPlayer.Character
 	local myRoot = character and character:FindFirstChild("HumanoidRootPart")
 	if not myRoot then
 		return
 	end
-
 	local look = root.CFrame.LookVector * FLAT
 	local measured = root.AssemblyLinearVelocity * FLAT
 	local direction = look.Magnitude > 0.1 and -look.Unit or Vector3.zero
@@ -1440,7 +1213,6 @@ function Bdc.advance(entry, now, myPos)
 		direction = measured.Unit
 		speed = measured.Magnitude * 0.35 + entry.speed * 0.65
 	end
-
 	local flatOffset = (root.Position - myPos) * FLAT
 	local lookahead = math.clamp(Bdc.lead(now) + Bdc.STARTUP + Bdc.bonus(record.model), 0, Bdc.LEAD_CAP)
 	local travel = math.min(lookahead, math.max(Bdc.LENGTH - elapsed, 0))
@@ -1449,25 +1221,20 @@ function Bdc.advance(entry, now, myPos)
 	if landing > Settings.bdcReach then
 		return
 	end
-
 	Face.start(root, FACE_FOR, now, SIDE_LEAD)
 	Face.step(now)
 	if not sendM1(SIDE_HOLD, record) then
 		if M1.nextAt <= now then
 			Bdc.active[record] = nil
 		end
-
 		return
 	end
-
 	Bdc.active[record] = nil
 	Stats.bdc += 1
 	Stats.bdcLast = string.format("%s, %s, %.0f studs", record.model.Name, entry.how, landing)
 	Stats.last = record.model.Name .. ", backdash cancel"
 	Stats.lastAt = now
-
 	AutoBlock.afters[record] = nil
-
 	trackDelay(Bdc.SETTLE, function()
 		Bdc.learn(record, now)
 	end)
@@ -1477,14 +1244,12 @@ function Bdc.onMove(record, track, id, now)
 	local began = now - track.TimePosition / (track.Speed > 0 and track.Speed or 1)
 	local move = { at = began, track = track, id = id, length = track.Length }
 	record.bdcMove = move
-
 	track.Stopped:Once(function()
 		local stopped = os.clock()
 		local planned = move.length / (track.Speed > 0 and track.Speed or 1)
 		move.stoppedAt = stopped
 		move.cut = stopped - move.at < planned - 0.06
 	end)
-
 	local dash = record.bdcDash
 	if dash and not dash.visible and now - dash.at <= Bdc.LATE and now >= dash.at - 0.02 then
 		Bdc.confirm(record, "hidden dash, late move", now, dash.speed)
@@ -1497,7 +1262,6 @@ function Bdc.onBack(record, track, now)
 	if dash and math.abs(began - dash.at) <= Bdc.SLACK then
 		dash.visible = true
 	end
-
 	if Bdc.cancelOf(record, began) then
 		Bdc.confirm(record, "move, then back dash", now, dash and dash.speed)
 	elseif not dash or math.abs(began - dash.at) > Bdc.SLACK then
@@ -1510,11 +1274,9 @@ function Bdc.cancelOf(record, at)
 	if not move or at < move.at - 0.05 or at - move.at > Bdc.WINDOW then
 		return false
 	end
-
 	if move.track.IsPlaying then
 		return true
 	end
-
 	return move.cut == true and move.stoppedAt ~= nil and at - move.stoppedAt <= Bdc.CUT
 end
 
@@ -1522,7 +1284,6 @@ function Bdc.onTrack(record, track, id)
 	if not Settings.bdcM1 then
 		return
 	end
-
 	local now = os.clock()
 	if BACK_IDS[id] then
 		Bdc.onBack(record, track, now)
@@ -1535,15 +1296,12 @@ function Bdc.onBurst(record, velocity, now)
 	if record.bdcBurstAt and now - record.bdcBurstAt < 0.3 then
 		return
 	end
-
 	record.bdcBurstAt = now
 	Bdc.speed = Bdc.speed * 0.8 + math.clamp(velocity.Magnitude, 35, 90) * 0.2
-
 	local seen = record.bdcDash
 	if seen and seen.visible and math.abs(seen.at - now) <= Bdc.SLACK then
 		return
 	end
-
 	if Bdc.cancelOf(record, now) then
 		Bdc.confirm(record, "move, then back dash", now, velocity.Magnitude)
 	else
@@ -1556,43 +1314,33 @@ function Bdc.sample(record, now)
 	if record.bdcHealth and humanoid.Health < record.bdcHealth then
 		record.hurtAt = now
 	end
-
 	record.bdcHealth = humanoid.Health
-
 	if record.bdcAtFrame and now - record.bdcAtFrame < 0.004 then
 		return
 	end
-
 	local velocity = root.AssemblyLinearVelocity * FLAT
 	if velocity.Magnitude < 1 and record.bdcPos and record.bdcAtFrame then
 		velocity = (root.Position - record.bdcPos) * FLAT / (now - record.bdcAtFrame)
 	end
-
 	record.bdcPos, record.bdcAtFrame = root.Position, now
-
 	local previous = record.bdcPrev or velocity
 	local older = record.bdcOlder or previous
 	record.bdcOlder, record.bdcPrev = previous, velocity
-
 	if velocity.Magnitude < Bdc.MIN_SPEED or now - (record.hurtAt or 0) <= Bdc.HURT_QUIET then
 		return
 	end
-
 	if math.max((velocity - previous).Magnitude, (velocity - older).Magnitude) < Bdc.MIN_JUMP then
 		return
 	end
-
 	local state = humanoid:GetState()
 	if state == Enum.HumanoidStateType.Ragdoll or state == Enum.HumanoidStateType.FallingDown or state == Enum.HumanoidStateType.PlatformStanding
 		or record.model:FindFirstChild("Ragdoll") or hasChild(record.model, IGNORE_ENEMY) then
 		return
 	end
-
 	local look = root.CFrame.LookVector * FLAT
 	if look.Magnitude < 0.1 or look.Unit:Dot(velocity.Unit) > Bdc.BACKWARD then
 		return
 	end
-
 	Bdc.onBurst(record, velocity, now)
 end
 
@@ -1601,23 +1349,18 @@ function Bdc.step(now, myPos)
 		if next(Bdc.active) ~= nil then
 			Bdc.reset()
 		end
-
 		return
 	end
-
 	local humanoid = selfHumanoid()
 	if humanoid then
 		if Bdc.ownHealth and humanoid.Health < Bdc.ownHealth then
 			Bdc.ownHurtAt = now
 		end
-
 		Bdc.ownHealth = humanoid.Health
 	end
-
 	if not myPos then
 		return
 	end
-
 	for model, record in pairs(Enemies.byModel) do
 		if record.ready and record.alive and model ~= localPlayer.Character and record.root.Parent and record.humanoid.Health > 0 then
 			if (record.root.Position - myPos).Magnitude <= Bdc.TRACK + 10 then
@@ -1627,7 +1370,6 @@ function Bdc.step(now, myPos)
 			end
 		end
 	end
-
 	for _, entry in pairs(Bdc.active) do
 		Bdc.advance(entry, now, myPos)
 	end
@@ -1657,7 +1399,6 @@ end
 
 local function onMarker(record, instance)
 	SideDash.onMarker(record, instance)
-
 	if not Settings.autoBlock or not Settings.markers or not record.ready or not record.alive then
 		if Settings.bdcM1 and record.ready and record.alive and INTERRUPT_MOVES[instance.Name] then
 			if isrbxactive and not isrbxactive() then return end
@@ -1670,30 +1411,24 @@ local function onMarker(record, instance)
 		end
 		return
 	end
-
 	if isrbxactive and not isrbxactive() then
 		return
 	end
-
 	local myPos = getSelf()
 	if not myPos or not answerable(record) then
 		return
 	end
-
 	local now = os.clock()
 	local root = record.root
 	local distance = (root.Position - myPos).Magnitude
 	local kind = STATUS_KIND[instance.Name]
 	local dashRange = Settings.dashPredict and distance <= FAR_DASH_RANGE
-
 	if kind ~= "M1" and kind ~= "INTERRUPT" and kind ~= "BARRAGE" and not dashRange then
 		return
 	end
-
 	local near = distance <= Settings.blockRange
 	local moving = distance <= Settings.chaseRange and movingToward(root, myPos)
 	local dash = dashRange and (kind == "DASH" or playingSideDash(record))
-
 	if kind == "M1" then
 		if near or moving or dash then
 			local hold = Settings.blockHold / 1000
@@ -1723,23 +1458,18 @@ local function onTrack(record, track)
 	if not record.ready or not record.alive then
 		return
 	end
-
 	local id = tonumber(string.match(track.Animation and track.Animation.AnimationId or "", "%d+"))
 	if not id then
 		return
 	end
-
 	SideDash.onTrack(record, track, id)
 	Bdc.onTrack(record, track, id)
-
 	if Moves.onTrack(record, track, id) then
 		return
 	end
-
 	if not Settings.autoBlock or not Settings.animations or IGNORE_IDS[id] then
 		return
 	end
-
 	local hold, cooldown
 	if LONG_IDS[id] then
 		hold, cooldown = LONG_HOLD, LONG_HOLD
@@ -1750,7 +1480,6 @@ local function onTrack(record, track)
 	else
 		return
 	end
-
 	record.watched[track] = { id = id, hold = hold, cooldown = cooldown, at = os.clock() }
 end
 
@@ -1760,7 +1489,6 @@ local function stepAnimations(now, myPos)
 	if not head then
 		return
 	end
-
 	for _, record in pairs(Enemies.byModel) do
 		local watched = record.watched
 		if next(watched) ~= nil then
@@ -1789,19 +1517,15 @@ end
 function AutoBlock.step(now, myPos)
 	SideDash.step(now, myPos)
 	Bdc.step(now, myPos)
-
 	if myPos and Settings.autoBlock and Settings.animations then
 		stepAnimations(now, myPos)
 	end
-
 	if next(AutoBlock.afters) ~= nil then
 		stepAfters(now)
 	end
-
 	if next(AutoBlock.barrages) ~= nil then
 		stepBarrages(now, myPos)
 	end
-
 	Moves.step(now, myPos)
 	Face.step(now)
 	Block.update(now)
@@ -1812,14 +1536,12 @@ function AutoBlock.reset()
 	for _, entry in pairs(AutoBlock.barrages) do
 		Block.cut(entry.owner, now, true)
 	end
-
 	for _, record in pairs(Enemies.byModel) do
 		table.clear(record.watched)
 		if record.pulseOwner then
 			Block.cut(record.pulseOwner, now, true)
 		end
 	end
-
 	table.clear(AutoBlock.barrages)
 	table.clear(AutoBlock.afters)
 	Moves.reset()
@@ -1833,7 +1555,6 @@ function AutoBlock.release(record, now)
 	if record.pulseOwner then
 		Block.cut(record.pulseOwner, now, true)
 	end
-
 	AutoBlock.afters[record] = nil
 	local entry = AutoBlock.barrages[record]
 	if entry then
@@ -1846,35 +1567,27 @@ function Enemies.add(model)
 	if Enemies.byModel[model] or not model:IsA("Model") or playersService:GetPlayerFromCharacter(model) == localPlayer then
 		return
 	end
-
 	local record = { model = model, alive = true, ready = false, connections = {}, watched = {}, cooldowns = {}, sideTracks = {}, sideDone = setmetatable({}, { __mode = "k" }) }
 	Enemies.byModel[model] = record
-
 	local myGen = generation
-
 	task.spawn(function()
 		local humanoid = model:WaitForChild("Humanoid", 5)
 		local root = model:WaitForChild("HumanoidRootPart", 5)
-
 		if myGen ~= generation then
 			Enemies.byModel[model] = nil
 			return
 		end
-
 		if not record.alive or not humanoid or not root then
 			Enemies.remove(model)
 			return
 		end
-
 		record.humanoid = humanoid
 		record.root = root
-
 		local function listen(source)
 			table.insert(record.connections, source.AnimationPlayed:Connect(function(track)
 				onTrack(record, track)
 			end))
 		end
-
 		local animator = humanoid:FindFirstChildOfClass("Animator")
 		listen(animator or humanoid)
 		if not animator then
@@ -1884,7 +1597,6 @@ function Enemies.add(model)
 				end
 			end))
 		end
-
 		table.insert(record.connections, model.DescendantAdded:Connect(function(instance)
 			onMarker(record, instance)
 		end))
@@ -1892,7 +1604,6 @@ function Enemies.add(model)
 			record.alive = false
 			AutoBlock.release(record, os.clock())
 		end))
-
 		record.ready = true
 	end)
 end
@@ -1902,14 +1613,12 @@ function Enemies.remove(model)
 	if not record then
 		return
 	end
-
 	record.alive = false
 	AutoBlock.release(record, os.clock())
 	for _, connection in ipairs(record.connections) do
 		connection:Disconnect()
 	end
 	table.clear(record.connections)
-
 	Enemies.byModel[model] = nil
 end
 
@@ -1920,11 +1629,9 @@ function Enemies.start()
 		if not live or myGen ~= generation then
 			return
 		end
-
 		for _, model in ipairs(live:GetChildren()) do
 			Enemies.add(model)
 		end
-
 		connect(live.ChildAdded, Enemies.add)
 		connect(live.ChildRemoved, Enemies.remove)
 	end)
@@ -1950,7 +1657,6 @@ local function create(class, props, parent)
 	for key, value in pairs(props) do
 		instance[key] = value
 	end
-
 	instance.Parent = parent
 	return instance
 end
@@ -1974,7 +1680,6 @@ local function label(parent, props)
 	for key, value in pairs(props) do
 		base[key] = value
 	end
-
 	return create("TextLabel", base, parent)
 end
 
@@ -1991,32 +1696,25 @@ function Gui.set(key, value)
 	if Settings[key] == value then
 		return
 	end
-
 	Settings[key] = value
 	for _, refresh in ipairs(Gui.refreshers[key] or {}) do
 		refresh()
 	end
-
 	if key == "autoBlock" and not value then
 		AutoBlock.reset()
 	end
-
 	if (key == "consecBlock" or key == "shoveM1") and not value then
 		Moves.reset()
 	end
-
 	if key == "sideM1" and not value then
 		SideDash.reset()
 	end
-
 	if key == "bdcM1" and not value then
 		Bdc.reset()
 	end
-
 	if key == "faceAttacker" and not value then
 		Face.stop()
 	end
-
 	Config.queueSave()
 end
 
@@ -2029,11 +1727,9 @@ function Gui.notify(text)
 	if not Gui.gui then
 		return
 	end
-
 	if Gui.toast then
 		Gui.toast:Destroy()
 	end
-
 	local toast = create("TextLabel", {
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.new(0.5, 0, 0, 14),
@@ -2075,7 +1771,6 @@ function Gui.panel(page, title, column)
 	outline(body, COLORS.line, 1)
 	create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, body)
 	create("UIPadding", { PaddingBottom = UDim.new(0, 8) }, body)
-
 	local header = create("Frame", { Size = UDim2.new(1, 0, 0, 36), BackgroundTransparency = 1, LayoutOrder = Gui.nextOrder(body) }, body)
 	label(header, {
 		Position = UDim2.fromOffset(16, 0),
@@ -2084,7 +1779,6 @@ function Gui.panel(page, title, column)
 		TextColor3 = COLORS.dim,
 		TextTruncate = Enum.TextTruncate.AtEnd,
 	})
-
 	return body
 end
 
@@ -2096,7 +1790,6 @@ function Gui.row(body, title, subtitle, left, right)
 		BackgroundTransparency = 1,
 		LayoutOrder = Gui.nextOrder(body),
 	}, body)
-
 	local name = label(row, {
 		Position = UDim2.fromOffset(left, subtitle and 6 or 0),
 		Size = UDim2.new(1, -(left + right), 0, subtitle and 20 or 38),
@@ -2104,7 +1797,6 @@ function Gui.row(body, title, subtitle, left, right)
 		TextScaled = true,
 	})
 	create("UITextSizeConstraint", { MaxTextSize = 13, MinTextSize = 8 }, name)
-
 	if subtitle then
 		local small = label(row, {
 			Position = UDim2.fromOffset(left, 26),
@@ -2116,7 +1808,6 @@ function Gui.row(body, title, subtitle, left, right)
 		})
 		create("UITextSizeConstraint", { MaxTextSize = 11, MinTextSize = 7 }, small)
 	end
-
 	return row
 end
 
@@ -2131,7 +1822,6 @@ function Gui.toggle(body, title, subtitle, key)
 	}, row)
 	corner(box, 5)
 	local edge = outline(box, COLORS.line, 1)
-
 	local tick = {}
 	for index, spec in ipairs({
 		{ Vector2.new(6, 11), Vector2.new(2, 6), -45 },
@@ -2147,9 +1837,7 @@ function Gui.toggle(body, title, subtitle, key)
 			Visible = false,
 		}, box)
 	end
-
 	local hit = create("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", AutoButtonColor = false }, row)
-
 	local function refresh()
 		local on = Settings[key] == true
 		edge.Color = on and COLORS.accent or COLORS.line
@@ -2157,7 +1845,6 @@ function Gui.toggle(body, title, subtitle, key)
 			bar.Visible = on
 		end
 	end
-
 	Gui.bindRefresh(key, refresh)
 	refresh()
 	connect(hit.MouseButton1Click, function()
@@ -2180,13 +1867,11 @@ function Gui.keybind(body, title, subtitle, key)
 	}, row)
 	corner(button, 6)
 	outline(button, COLORS.line, 1)
-
 	local function refresh()
 		local value = tostring(Settings[key])
 		button.Text = value
 		button.TextColor3 = value == "None" and COLORS.dim or COLORS.text
 	end
-
 	Gui.bindRefresh(key, refresh)
 	refresh()
 	connect(button.MouseButton1Click, function()
@@ -2206,7 +1891,6 @@ function Gui.keybind(body, title, subtitle, key)
 						taken = true
 					end
 				end
-
 				if taken then
 					Gui.notify(code.Name .. " is already used")
 					refresh()
@@ -2255,20 +1939,17 @@ function Gui.slider(body, title, subtitle, key, minimum, maximum, step, format)
 		ZIndex = 2,
 	}, track)
 	corner(knob, 6)
-
 	local function refresh()
 		local alpha = math.clamp((Settings[key] - minimum) / (maximum - minimum), 0, 1)
 		fill.Size = UDim2.fromScale(alpha, 1)
 		knob.Position = UDim2.fromScale(alpha, 0.5)
 		valueLabel.Text = format(Settings[key])
 	end
-
 	local function setFromPosition(position)
 		local alpha = math.clamp((position.X - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
 		local value = minimum + math.floor((maximum - minimum) * alpha / step + 0.5) * step
 		Gui.set(key, math.clamp(math.floor(value * 1000 + 0.5) / 1000, minimum, maximum))
 	end
-
 	Gui.bindRefresh(key, refresh)
 	refresh()
 	connect(hit.InputBegan, function(input)
@@ -2311,7 +1992,6 @@ function Gui.button(body, text, callback)
 	connect(button.MouseButton1Click, function()
 		callback(button)
 	end)
-
 	return button
 end
 
@@ -2339,7 +2019,6 @@ function Gui.addTab(name)
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		Visible = false,
 	}, Gui.window)
-
 	local columns = {}
 	for index = 1, 2 do
 		local column = create("Frame", {
@@ -2351,7 +2030,6 @@ function Gui.addTab(name)
 		create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 10) }, column)
 		columns[index] = column
 	end
-
 	local button = create("TextButton", {
 		Size = UDim2.new(1, 0, 0, 32),
 		BackgroundColor3 = COLORS.panel,
@@ -2372,13 +2050,11 @@ function Gui.addTab(name)
 	}, button)
 	corner(bar, 2)
 	local text = label(button, { Position = UDim2.fromOffset(16, 0), Size = UDim2.new(1, -20, 1, 0), Text = name, TextColor3 = COLORS.dim })
-
 	local page = { name = name, scroller = scroller, columns = columns, button = button, bar = bar, text = text }
 	table.insert(Gui.pages, page)
 	connect(button.MouseButton1Click, function()
 		Gui.select(name)
 	end)
-
 	return page
 end
 
@@ -2393,20 +2069,37 @@ function Gui.select(name)
 end
 
 function Gui.setOpen(open)
-	Gui.window.Visible = open
+	if Gui.window then
+		Gui.window.Visible = open
+	end
+	if Gui.reopenButton then
+		Gui.reopenButton.Visible = not open
+	end
 end
 
 function Gui.build()
 	Gui.gui = create("ScreenGui", { Name = "Owera", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, coreGui)
+
+	-- Mobile fit: scale the window so its base size (620x420) fits inside the viewport with a margin.
+	local camera = workspace.CurrentCamera
+	local viewport = camera and camera.ViewportSize or Vector2.new(1920, 1080)
+	local baseW, baseH = 620, 420
+	local scale = math.min((viewport.X - 40) / baseW, (viewport.Y - 40) / baseH, 1)
+	if scale < 0.35 then
+		scale = 0.35
+	end
+	Gui.scale = scale
+
 	Gui.window = create("Frame", {
-		Size = UDim2.fromOffset(620, 420),
-		Position = UDim2.new(0.5, -310, 0.5, -210),
+		Size = UDim2.fromOffset(baseW, baseH),
+		Position = UDim2.new(0.5, -baseW * scale / 2, 0.5, -baseH * scale / 2),
 		BackgroundColor3 = COLORS.bg,
 		BorderSizePixel = 0,
-		Visible = true,  -- [v0.3.4] was false; window now visible on load so it does not appear "not loading"
+		Visible = true,
 	}, Gui.gui)
 	corner(Gui.window, 14)
 	outline(Gui.window, COLORS.line, 1)
+	Gui.windowScale = create("UIScale", { Scale = scale }, Gui.window)
 
 	Gui.sidebar = create("Frame", { Size = UDim2.new(0, 140, 1, 0), BackgroundColor3 = COLORS.side, BorderSizePixel = 0 }, Gui.window)
 	corner(Gui.sidebar, 14)
@@ -2416,6 +2109,48 @@ function Gui.build()
 
 	local title = label(Gui.window, { Position = UDim2.fromOffset(16, 12), Size = UDim2.fromOffset(200, 24), Text = "OWERA", TextColor3 = COLORS.text, Font = Enum.Font.GothamBold, TextSize = 16 })
 	create("UITextSizeConstraint", { MaxTextSize = 16, MinTextSize = 12 }, title)
+
+	-- Close button (top-right of window, ZIndex above everything else)
+	Gui.closeButton = create("TextButton", {
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -10, 0, 10),
+		Size = UDim2.fromOffset(28, 28),
+		BackgroundColor3 = COLORS.field,
+		BorderSizePixel = 0,
+		Text = "X",
+		TextColor3 = COLORS.text,
+		Font = Enum.Font.GothamBold,
+		TextSize = 14,
+		AutoButtonColor = false,
+		ZIndex = 10,
+	}, Gui.window)
+	corner(Gui.closeButton, 8)
+	outline(Gui.closeButton, COLORS.line, 1)
+	connect(Gui.closeButton.MouseButton1Click, function()
+		Gui.setOpen(false)
+	end)
+
+	-- Reopen button (left edge, vertically centered, hidden until window is closed)
+	Gui.reopenButton = create("TextButton", {
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 10, 0.5, 0),
+		Size = UDim2.fromOffset(44, 44),
+		BackgroundColor3 = COLORS.accent,
+		BackgroundTransparency = 0.1,
+		BorderSizePixel = 0,
+		Text = "O",
+		TextColor3 = COLORS.ink,
+		Font = Enum.Font.GothamBold,
+		TextSize = 20,
+		AutoButtonColor = false,
+		Visible = false,
+		ZIndex = 10,
+	}, Gui.gui)
+	corner(Gui.reopenButton, 12)
+	outline(Gui.reopenButton, COLORS.line, 1)
+	connect(Gui.reopenButton.MouseButton1Click, function()
+		Gui.setOpen(true)
+	end)
 
 	Gui.sidebarHeader("COMBAT")
 	local combat = Gui.addTab("Combat")
@@ -2466,25 +2201,48 @@ function Gui.build()
 
 	Gui.select("Combat")
 
+	-- Drag from top 40 base px (title band). Mouse + touch. Skips taps landing on the close button.
 	local dragging = false
+	local dragOffset = nil
+
 	connect(Gui.window.InputBegan, function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		local t = input.UserInputType
+		if not (t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch) then
+			return
+		end
+		if Gui.closeButton then
+			local cbAbs = Gui.closeButton.AbsolutePosition
+			local cbSize = Gui.closeButton.AbsoluteSize
+			if input.Position.X >= cbAbs.X and input.Position.X <= cbAbs.X + cbSize.X
+				and input.Position.Y >= cbAbs.Y and input.Position.Y <= cbAbs.Y + cbSize.Y then
+				return
+			end
+		end
+		local absPos = Gui.window.AbsolutePosition
+		local sc = Gui.windowScale and Gui.windowScale.Scale or 1
+		if input.Position.Y - absPos.Y <= 40 * sc then
 			dragging = true
+			dragOffset = Vector2.new(input.Position.X - absPos.X, input.Position.Y - absPos.Y)
 		end
 	end)
 	connect(userInputService.InputEnded, function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		local t = input.UserInputType
+		if t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch then
 			dragging = false
+			dragOffset = nil
 		end
 	end)
 	connect(userInputService.InputChanged, function(input)
-		if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
-			Gui.window.Position = UDim2.new(0, input.Position.X - 260, 0, input.Position.Y - 12)
+		if not dragging or not dragOffset then
+			return
+		end
+		local t = input.UserInputType
+		if t == Enum.UserInputType.MouseMovement or t == Enum.UserInputType.Touch then
+			Gui.window.Position = UDim2.fromOffset(input.Position.X - dragOffset.X, input.Position.Y - dragOffset.Y)
 		end
 	end)
 end
 
--- Input handlers.
 connect(userInputService.InputBegan, function(input, processed)
 	if processed then return end
 	if Gui.capture then Gui.capture(input.KeyCode); return end
@@ -2511,7 +2269,6 @@ connect(userInputService.InputEnded, function(input)
 	end
 end)
 
--- Step loop.
 local function step()
 	local now = os.clock()
 	local myPos = getSelf()
@@ -2522,14 +2279,11 @@ local function step()
 end
 connect(runService.RenderStepped, step)
 
--- Boot.
 Config.load()
 Gui.build()
 Enemies.start()
 Gui.notify("Owera " .. VERSION .. " loaded")
 
--- Respawn: on a new character the old remote is gone. Reset local Block.holding so Block.update re-presses
--- on the new character when a hold is still active, and clear Face.restore against the new humanoid.
 connect(localPlayer.CharacterAdded, function()
 	Block.holding = false
 	Face.stop()
@@ -2541,19 +2295,15 @@ shared.Owera = {
 			return
 		end
 		detached = true
-
 		generation = generation + 1
-
 		if Block.holding then
 			Block.holding = false
 			send(RELEASE)
 		end
 		send({ Goal = "LeftClickRelease", Mobile = true })
-
 		AutoBlock.reset()
 		SideDash.reset()
 		Bdc.reset()
-
 		for _, record in pairs(Enemies.byModel) do
 			record.alive = false
 			for _, connection in ipairs(record.connections) do
@@ -2562,17 +2312,14 @@ shared.Owera = {
 			table.clear(record.connections)
 		end
 		table.clear(Enemies.byModel)
-
 		for _, connection in ipairs(connections) do
 			connection:Disconnect()
 		end
 		table.clear(connections)
-
 		if Gui.gui then
 			Gui.gui:Destroy()
 			Gui.gui = nil
 		end
-
 		shared.Owera = nil
 	end,
 }
