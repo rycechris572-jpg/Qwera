@@ -432,6 +432,7 @@ local runService = game:GetService("RunService")
 local userInputService = game:GetService("UserInputService")
 local httpService = game:GetService("HttpService")
 local tweenService = game:GetService("TweenService")
+local statsService = game:GetService("Stats")
 local coreGui = game:GetService("CoreGui")
 
 -- State.
@@ -457,15 +458,39 @@ local Settings = {
 	consecBlock = false,
 	consecChance = 100,
 	sideM1 = false,
+	bdcM1 = false,
+	bdcReach = 12,
+	m1Reach = false,
+	reachRange = 12,
+	reachAngle = 45,
+	hitbox = false,
+	hitboxSilent = false,
+	hitboxShow = false,
+	hitboxAngle = 45,
+	hitboxDuration = 50,
+	hitboxDelay = 0,
+	loopV2 = false,
+	loopV2Jump = true,
+	loopV2JumpHeight = 52,
+	loopV2Delay = 3,
+	loopV2Flick = 1,
+	loopV2Smooth = 600,
+	lethalDash = false,
+	lethalFlick = 1,
+	lethalSmooth = 300,
 	closeMode = true,
 	closeRange = 15,
 	closeDelay = 0,
 	farMode = false,
 	farRange = 40,
 	farDelay = 0,
+	whitelistFriends = false,
+	whitelist = "",
 	keyMenu = "RightShift",
 	keyAutoBlock = "None",
 	keySideM1 = "None",
+	keyBdcM1 = "None",
+	keyM1Reach = "None",
 }
 
 -- What a reset goes back to, and the range of every number.
@@ -481,6 +506,18 @@ local RANGES = {
 	blockHold = { 100, 500 },
 	shoveDelay = { 50, 400 },
 	consecChance = { 0, 100 },
+	bdcReach = { 4, 30 },
+	reachRange = { 4, 30 },
+	reachAngle = { 10, 90 },
+	hitboxAngle = { 0, 180 },
+	hitboxDuration = { 10, 500 },
+	hitboxDelay = { 0, 200 },
+	loopV2JumpHeight = { 10, 100 },
+	loopV2Delay = { 0, 10 },
+	loopV2Flick = { 0, 10 },
+	loopV2Smooth = { 1, 1000 },
+	lethalFlick = { 0, 10 },
+	lethalSmooth = { 20, 1000 },
 	closeRange = { 3, 40 },
 	closeDelay = { 0, 300 },
 	farRange = { 10, 60 },
@@ -488,7 +525,7 @@ local RANGES = {
 }
 
 -- This session.
-local Stats = { blocks = 0, afters = 0, interrupts = 0, shoves = 0, consecs = 0, sideM1 = 0, sideLag = "none yet", last = "nothing yet", lastAt = nil }
+local Stats = { blocks = 0, afters = 0, interrupts = 0, shoves = 0, consecs = 0, sideM1 = 0, bdc = 0, bdcLast = "none yet", sideLag = "none yet", last = "nothing yet", lastAt = nil }
 
 ---Keep a connection so detach can let go of it.
 ---@param signal RBXScriptSignal
@@ -572,6 +609,8 @@ function Config.load()
 			end
 		end
 	end
+
+	Settings.whitelist = (string.gsub(Settings.whitelist, "[^%d,]", ""))
 end
 
 ---Write the settings, only when they changed.
@@ -749,6 +788,7 @@ local function sendM1(hold)
 	end
 
 	M1.nextAt = now + math.max(M1_GAP, hold + 0.02)
+	M1.sentAt = now
 	if Block.holding then
 		Block.holding = false
 		Block.pausedUntil = now + M1_RESUME
@@ -1597,6 +1637,442 @@ function SideDash.reset()
 	end
 end
 
+-- Backdash Cancel M1.
+
+-- A backdash cancel is a move, then a back dash so quick that the other side never sees its animation, the move showing
+-- late. What was seen (animations) and what must have happened (a burst of speed backward) are kept apart, and a cancel
+-- is only called when the two agree, in either order:
+--   * the move was seen, and a back dash followed inside WINDOW of its start while it still played (or had just been cut);
+--   * a back dash happened with no back dash animation to be seen, and a move showed up inside LATE of it.
+-- A move with no back dash, and a back dash seen on its own, are never cancels: a back dash whose animation is seen
+-- before a move is an ordinary back dash and the move after it is just a move.
+-- The M1 then goes out when the enemy will be inside Reach where our M1 lands, not where it is now.
+local BACK_IDS = { [10491993682] = true }
+local Bdc = {
+	active = {},
+	memory = shared.OweraBdc or {},
+	ping = { at = -1, value = 0 },
+	ownHurtAt = 0,
+	ownHealth = nil,
+	speed = 60,
+	WINDOW = 0.4, -- how long after a move began a back dash is still its cancel
+	LATE = 0.35, -- how long after a hidden back dash a move is still the one it cancelled
+	SLACK = 0.12, -- how close a seen back dash animation has to start to a burst to be that burst's dash
+	CUT = 0.15, -- how long after a move was cut short a back dash still cancels it
+	TRACK = 25, -- how far off a cancel is looked for
+	LENGTH = 0.45, -- a back dash's length, when it is seen by its movement
+	STARTUP = 0.05, -- the M1's own startup
+	LEAD_CAP = 0.4, -- the most the prediction looks ahead
+	RETRY = 0.1, -- how long past the dash an M1 the gap turned down is still tried
+	COOLDOWN = 0.5, -- the same enemy is answered once per cancel
+	REACTION = 0.3, -- an animation this soon after our own M1 or the enemy's hurt is a reaction, not a move
+	MIN_SPEED = 33, -- the speed across the ground a back dash starts with
+	MIN_JUMP = 18, -- and how far that speed has to have leapt within a frame or two
+	BACKWARD = -0.6, -- along the enemy's facing: a back dash goes against it
+	HURT_QUIET = 0.5, -- knockback is speed too: nothing is a dash this soon after a hit
+	SETTLE = 0.55, -- how long after the M1 it is judged a hit or a whiff
+}
+shared.OweraBdc = Bdc.memory
+
+---Half the round trip in seconds, read again every half second.
+---@param now number
+---@return number
+function Bdc.lead(now)
+	if now - Bdc.ping.at >= 0.5 then
+		Bdc.ping.at = now
+		local ok, value = pcall(function()
+			return statsService.Network.ServerStatsItem["Data Ping"]:GetValue()
+		end)
+		Bdc.ping.value = ok and type(value) == "number" and math.clamp(value / 2000, 0, 0.12) or 0
+	end
+
+	return Bdc.ping.value
+end
+
+---The extra look-ahead this player's cancels have taught us, zero until they have been seen.
+---@param model Instance
+---@return number
+function Bdc.bonus(model)
+	local memory = Bdc.memory[model.Name]
+	return memory and memory.bonus or 0
+end
+
+---Whether the enemy is blocking, by marker or by a block animation that is showing.
+---@param model Model
+---@return boolean
+function Bdc.blocking(model)
+	if model:GetAttribute("Blocking") or model:FindFirstChild("Blocking") then
+		return true
+	end
+
+	local humanoid = model:FindFirstChildOfClass("Humanoid")
+	local animator = humanoid and humanoid:FindFirstChildOfClass("Animator")
+	if not animator then
+		return false
+	end
+
+	for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+		if string.find(string.lower(track.Name), "block", 1, true) and track.WeightCurrent > 0.1 then
+			return true
+		end
+	end
+
+	return false
+end
+
+---Learn from a cancel M1: a whiff leads this player further next time, hits relax it. A miss into a block or counter,
+---or one while we were hit ourselves, says nothing about the lead.
+---@param record table
+---@param firedAt number
+function Bdc.learn(record, firedAt)
+	if not record.model.Parent or Bdc.blocking(record.model) or hasChild(record.model, SIDE_NO_M1) or Bdc.ownHurtAt >= firedAt then
+		return
+	end
+
+	local memory = Bdc.memory[record.model.Name]
+	if not memory then
+		memory = { bonus = 0, hits = 0, whiffs = 0, clean = 0 }
+		Bdc.memory[record.model.Name] = memory
+	end
+
+	if (record.hurtAt or 0) >= firedAt then
+		memory.hits += 1
+		memory.clean += 1
+		if memory.clean >= 4 then
+			memory.clean = 0
+			memory.bonus = math.max(memory.bonus - 0.004, 0)
+		end
+	else
+		memory.whiffs += 1
+		memory.clean = 0
+		memory.bonus = math.min(memory.bonus + 0.015, 0.12)
+	end
+end
+
+---Whether an animation is a move of the enemy's: an action, or one of the listed moves, that is not a dash and is
+---not a reaction to a hit (the enemy hurt, or our own M1 just sent).
+---@param record table
+---@param track AnimationTrack
+---@param id number
+---@param now number
+---@return boolean
+function Bdc.isMove(record, track, id, now)
+	if BACK_IDS[id] or SIDE_IDS[id] then
+		return false
+	end
+
+	local listed = SWING_IDS[id] or SHORT_IDS[id] or LONG_IDS[id]
+	local action = track.Priority == Enum.AnimationPriority.Action or track.Priority == Enum.AnimationPriority.Action2
+		or track.Priority == Enum.AnimationPriority.Action3 or track.Priority == Enum.AnimationPriority.Action4
+	if not listed and not action then
+		return false
+	end
+
+	if record.model:FindFirstChild("Ragdoll") or hasChild(record.model, IGNORE_ENEMY) then
+		return false
+	end
+
+	if now - (record.hurtAt or 0) < Bdc.REACTION then
+		return false
+	end
+
+	-- What the enemy does right after our own M1 lands is a reaction, unless it is a move we know.
+	return listed or now - (M1.sentAt or 0) >= Bdc.REACTION
+end
+
+---A cancel is certain: look for the moment the M1 lands inside Reach, starting this frame.
+---@param record table
+---@param how string
+---@param now number
+---@param speed number? How fast the back dash was seen to go.
+function Bdc.confirm(record, how, now, speed)
+	if record.bdcAt and now - record.bdcAt < Bdc.COOLDOWN then
+		return
+	end
+
+	record.bdcAt = now
+	record.bdcDash = nil
+
+	local myPos = getSelf()
+	if not myPos or ((record.root.Position - myPos) * FLAT).Magnitude > Bdc.TRACK then
+		return
+	end
+
+	local entry = { record = record, how = how, startedAt = now, speed = math.clamp(speed or Bdc.speed, 35, 90) }
+	Bdc.active[record] = entry
+	Bdc.advance(entry, now, myPos)
+end
+
+---One frame of a cancel in progress: the M1 goes out the first frame the enemy will be inside Reach when it lands.
+---The cancel ends when the dash does, when the enemy is hurt or can no longer be answered, or once the M1 is sent.
+---@param entry table
+---@param now number
+---@param myPos Vector3
+function Bdc.advance(entry, now, myPos)
+	local record = entry.record
+	local humanoid, root = record.humanoid, record.root
+	local elapsed = now - entry.startedAt
+
+	local interrupted = (record.hurtAt or 0) > entry.startedAt or record.model:FindFirstChild("Ragdoll")
+	if not Settings.bdcM1 or not record.alive or not root.Parent or humanoid.Health <= 0 or interrupted or elapsed > Bdc.LENGTH + Bdc.RETRY then
+		Bdc.active[record] = nil
+		return
+	end
+
+	if not answerable(record) or not canM1(record) or not canSideM1(record) then
+		return
+	end
+
+	local character = localPlayer.Character
+	local myRoot = character and character:FindFirstChild("HumanoidRootPart")
+	if not myRoot then
+		return
+	end
+
+	-- The way and the speed the enemy is going: measured when the physics reports a real dash, otherwise the look of it.
+	local look = root.CFrame.LookVector * FLAT
+	local measured = root.AssemblyLinearVelocity * FLAT
+	local direction = look.Magnitude > 0.1 and -look.Unit or Vector3.zero
+	local speed = entry.speed
+	if measured.Magnitude >= 20 then
+		direction = measured.Unit
+		speed = measured.Magnitude * 0.35 + entry.speed * 0.65
+	end
+
+	local flatOffset = (root.Position - myPos) * FLAT
+	local lookahead = math.clamp(Bdc.lead(now) + Bdc.STARTUP + Bdc.bonus(record.model), 0, Bdc.LEAD_CAP)
+	local travel = math.min(lookahead, math.max(Bdc.LENGTH - elapsed, 0))
+	local mine = myRoot.AssemblyLinearVelocity * FLAT
+	local landing = (flatOffset + direction * speed * travel - mine * Bdc.STARTUP).Magnitude
+	if landing > Settings.bdcReach then
+		return
+	end
+
+	Face.start(root, FACE_FOR, now, SIDE_LEAD)
+	Face.step(now)
+	if not sendM1(SIDE_HOLD) then
+		-- Only the gap after an earlier M1 is worth another try on the next frame.
+		if M1.nextAt <= now then
+			Bdc.active[record] = nil
+		end
+
+		return
+	end
+
+	Bdc.active[record] = nil
+	Stats.bdc += 1
+	Stats.bdcLast = string.format("%s, %s, %.0f studs", record.model.Name, entry.how, landing)
+	Stats.last = record.model.Name .. ", backdash cancel"
+	Stats.lastAt = now
+
+	-- The cancel is answered: no second M1 for the same moment from a predicted block.
+	AutoBlock.afters[record] = nil
+
+	task.delay(Bdc.SETTLE, Bdc.learn, record, now)
+end
+
+---A move of the enemy's was seen. A move right after a back dash nobody saw is the move that dash cancelled.
+---@param record table
+---@param track AnimationTrack
+---@param id number
+---@param now number
+function Bdc.onMove(record, track, id, now)
+	local began = now - track.TimePosition / (track.Speed > 0 and track.Speed or 1)
+	local move = { at = began, track = track, id = id, length = track.Length }
+	record.bdcMove = move
+
+	track.Stopped:Once(function()
+		local stopped = os.clock()
+		local planned = move.length / (track.Speed > 0 and track.Speed or 1)
+		move.stoppedAt = stopped
+		move.cut = stopped - move.at < planned - 0.06
+	end)
+
+	local dash = record.bdcDash
+	if dash and not dash.visible and now - dash.at <= Bdc.LATE and now >= dash.at - 0.02 then
+		Bdc.confirm(record, "hidden dash, late move", now, dash.speed)
+	end
+end
+
+---A back dash animation was seen. After a move it is the cancel, and a back dash seen with nothing before it is an
+---ordinary one: neither it nor a burst that was this dash is a cancel for a move that comes after.
+---@param record table
+---@param track AnimationTrack
+---@param now number
+function Bdc.onBack(record, track, now)
+	local began = now - track.TimePosition / (track.Speed > 0 and track.Speed or 1)
+	local dash = record.bdcDash
+	if dash and math.abs(began - dash.at) <= Bdc.SLACK then
+		dash.visible = true
+	end
+
+	if Bdc.cancelOf(record, began) then
+		Bdc.confirm(record, "move, then back dash", now, dash and dash.speed)
+	elseif not dash or math.abs(began - dash.at) > Bdc.SLACK then
+		record.bdcDash = { at = began, visible = true }
+	end
+end
+
+---Whether a back dash that started at this time cuts a move: the move began just before and was still playing or had
+---just been cut short by it.
+---@param record table
+---@param at number
+---@return boolean
+function Bdc.cancelOf(record, at)
+	local move = record.bdcMove
+	if not move or at < move.at - 0.05 or at - move.at > Bdc.WINDOW then
+		return false
+	end
+
+	if move.track.IsPlaying then
+		return true
+	end
+
+	return move.cut == true and move.stoppedAt ~= nil and at - move.stoppedAt <= Bdc.CUT
+end
+
+---An enemy played an animation.
+---@param record table
+---@param track AnimationTrack
+---@param id number
+function Bdc.onTrack(record, track, id)
+	if not Settings.bdcM1 then
+		return
+	end
+
+	local now = os.clock()
+	if BACK_IDS[id] then
+		Bdc.onBack(record, track, now)
+	elseif Bdc.isMove(record, track, id, now) then
+		Bdc.onMove(record, track, id, now)
+	end
+end
+
+---A back dash felt in the enemy's speed. With a move just before it, it is the cancel at once; with none it waits for
+---a move to show, unless its animation is seen first.
+---@param record table
+---@param velocity Vector3
+---@param now number
+function Bdc.onBurst(record, velocity, now)
+	if record.bdcBurstAt and now - record.bdcBurstAt < 0.3 then
+		return
+	end
+
+	record.bdcBurstAt = now
+	Bdc.speed = Bdc.speed * 0.8 + math.clamp(velocity.Magnitude, 35, 90) * 0.2
+
+	-- Its animation was seen a moment ago: an ordinary back dash, and this burst is that dash.
+	local seen = record.bdcDash
+	if seen and seen.visible and math.abs(seen.at - now) <= Bdc.SLACK then
+		return
+	end
+
+	if Bdc.cancelOf(record, now) then
+		Bdc.confirm(record, "move, then back dash", now, velocity.Magnitude)
+	else
+		record.bdcDash = { at = now, visible = false, speed = velocity.Magnitude }
+	end
+end
+
+---Watch one enemy: its health, and its speed for the leap of a back dash.
+---@param record table
+---@param now number
+function Bdc.sample(record, now)
+	local root, humanoid = record.root, record.humanoid
+	if record.bdcHealth and humanoid.Health < record.bdcHealth then
+		record.hurtAt = now
+	end
+
+	record.bdcHealth = humanoid.Health
+
+	-- Twice in one frame sees the same positions: the second look has nothing new.
+	if record.bdcAtFrame and now - record.bdcAtFrame < 0.004 then
+		return
+	end
+
+	-- The velocity the physics reports, or the one measured between frames when it reports none.
+	local velocity = root.AssemblyLinearVelocity * FLAT
+	if velocity.Magnitude < 1 and record.bdcPos and record.bdcAtFrame then
+		velocity = (root.Position - record.bdcPos) * FLAT / (now - record.bdcAtFrame)
+	end
+
+	record.bdcPos, record.bdcAtFrame = root.Position, now
+
+	local previous = record.bdcPrev or velocity
+	local older = record.bdcOlder or previous
+	record.bdcOlder, record.bdcPrev = previous, velocity
+
+	if velocity.Magnitude < Bdc.MIN_SPEED or now - (record.hurtAt or 0) <= Bdc.HURT_QUIET then
+		return
+	end
+
+	if math.max((velocity - previous).Magnitude, (velocity - older).Magnitude) < Bdc.MIN_JUMP then
+		return
+	end
+
+	local state = humanoid:GetState()
+	if state == Enum.HumanoidStateType.Ragdoll or state == Enum.HumanoidStateType.FallingDown or state == Enum.HumanoidStateType.PlatformStanding
+		or record.model:FindFirstChild("Ragdoll") or hasChild(record.model, IGNORE_ENEMY) then
+		return
+	end
+
+	-- A back dash goes against the way the enemy faces; knockback and forward dashes do not.
+	local look = root.CFrame.LookVector * FLAT
+	if look.Magnitude < 0.1 or look.Unit:Dot(velocity.Unit) > Bdc.BACKWARD then
+		return
+	end
+
+	Bdc.onBurst(record, velocity, now)
+end
+
+---One frame of BDC M1.
+---@param now number
+---@param myPos Vector3?
+function Bdc.step(now, myPos)
+	if not Settings.bdcM1 then
+		if next(Bdc.active) ~= nil then
+			Bdc.reset()
+		end
+
+		return
+	end
+
+	local humanoid = selfHumanoid()
+	if humanoid then
+		if Bdc.ownHealth and humanoid.Health < Bdc.ownHealth then
+			Bdc.ownHurtAt = now
+		end
+
+		Bdc.ownHealth = humanoid.Health
+	end
+
+	if not myPos then
+		return
+	end
+
+	for model, record in pairs(Enemies.byModel) do
+		if record.ready and record.alive and model ~= localPlayer.Character and record.root.Parent and record.humanoid.Health > 0 then
+			if (record.root.Position - myPos).Magnitude <= Bdc.TRACK + 10 then
+				Bdc.sample(record, now)
+			else
+				record.bdcPrev, record.bdcOlder, record.bdcPos, record.bdcAtFrame = nil, nil, nil, nil
+			end
+		end
+	end
+
+	for _, entry in pairs(Bdc.active) do
+		Bdc.advance(entry, now, myPos)
+	end
+end
+
+---Forget every cancel in progress.
+function Bdc.reset()
+	table.clear(Bdc.active)
+	for _, record in pairs(Enemies.byModel) do
+		record.bdcMove, record.bdcDash, record.bdcAt = nil, nil, nil
+	end
+end
+
 ---A marker appeared in an enemy's character: answer it.
 ---@param record table
 ---@param instance Instance
@@ -1672,6 +2148,7 @@ local function onTrack(record, track)
 	end
 
 	SideDash.onTrack(record, track, id)
+	Bdc.onTrack(record, track, id)
 
 	-- Consecutive Block owns its move: a timed hold for it would keep block up past the last punch.
 	if Moves.onTrack(record, track, id) then
@@ -1734,6 +2211,7 @@ end
 ---@param myPos Vector3?
 function AutoBlock.step(now, myPos)
 	SideDash.step(now, myPos)
+	Bdc.step(now, myPos)
 	if myPos and Settings.autoBlock and Settings.animations then
 		stepAnimations(now, myPos)
 	end
@@ -1769,6 +2247,7 @@ function AutoBlock.reset()
 	table.clear(AutoBlock.afters)
 	Moves.reset()
 	SideDash.reset()
+	Bdc.reset()
 	Face.stop()
 	Block.reset()
 end
@@ -1789,12 +2268,141 @@ function AutoBlock.release(record, now)
 	end
 end
 
+-- Whitelist.
+
+-- Players the features ignore. The manual choices are kept in the settings as a list of user ids; friends are ignored
+-- on top of that while the friend check is on. An ignored player is simply not listened to, so no feature reacts to
+-- them, and listening starts again the moment they are taken off.
+local Whitelist = { friends = {}, asked = {}, redraw = nil }
+
+---The player behind a fighter model, when there is one.
+---@param model Instance
+---@return Player?
+function Whitelist.playerOf(model)
+	local player = playersService:GetPlayerFromCharacter(model)
+	if player then
+		return player
+	end
+
+	local named = playersService:FindFirstChild(model.Name)
+	return named and named:IsA("Player") and named or nil
+end
+
+---Whether this player is on the manual list.
+---@param player Player
+---@return boolean
+function Whitelist.manual(player)
+	return string.find("," .. Settings.whitelist .. ",", "," .. player.UserId .. ",", 1, true) ~= nil
+end
+
+---Whether the features ignore this player.
+---@param player Player
+---@return boolean
+function Whitelist.has(player)
+	return Whitelist.manual(player) or (Settings.whitelistFriends and Whitelist.friends[player.UserId] == true)
+end
+
+---Whether the features ignore the player behind this model.
+---@param model Instance
+---@return boolean
+function Whitelist.hasModel(model)
+	local player = Whitelist.playerOf(model)
+	return player ~= nil and player ~= localPlayer and Whitelist.has(player)
+end
+
+---The manual list with a player put on or taken off, as the text the setting keeps.
+---@param player Player
+---@param on boolean
+---@return string
+function Whitelist.listFor(player, on)
+	local ids = {}
+	for id in string.gmatch(Settings.whitelist, "%d+") do
+		ids[tonumber(id)] = true
+	end
+
+	ids[player.UserId] = on or nil
+
+	local list = {}
+	for id in pairs(ids) do
+		table.insert(list, string.format("%d", id))
+	end
+
+	table.sort(list)
+	return table.concat(list, ",")
+end
+
+---Listen to the fighters who are not ignored and stop listening to the ones who are, then redraw the list.
+function Whitelist.apply()
+	local live = Enemies.live
+	if live then
+		for _, child in ipairs(live:GetChildren()) do
+			if child:IsA("Model") then
+				if Whitelist.hasModel(child) then
+					Enemies.remove(child)
+				else
+					Enemies.add(child)
+				end
+			end
+		end
+	end
+
+	if Whitelist.redraw then
+		Whitelist.redraw()
+	end
+end
+
+---Ask once whether a player is a friend, without holding anything up. The answer is applied when it is in.
+---@param player Player
+function Whitelist.checkFriend(player)
+	local id = player.UserId
+	if player == localPlayer or Whitelist.asked[id] then
+		return
+	end
+
+	Whitelist.asked[id] = true
+	task.spawn(function()
+		local ok, friend = pcall(function()
+			return localPlayer:IsFriendsWith(id)
+		end)
+
+		if not ok then
+			Whitelist.asked[id] = nil
+		elseif friend then
+			Whitelist.friends[id] = true
+			Whitelist.apply()
+		end
+	end)
+end
+
+---Start following who is in the server.
+function Whitelist.start()
+	for _, player in ipairs(playersService:GetPlayers()) do
+		Whitelist.checkFriend(player)
+	end
+
+	connect(playersService.PlayerAdded, function(player)
+		Whitelist.checkFriend(player)
+		if Whitelist.redraw then
+			Whitelist.redraw()
+		end
+	end)
+
+	-- The player is still counted while this fires, so the list is drawn a moment later.
+	connect(playersService.PlayerRemoving, function()
+		task.defer(function()
+			if Whitelist.redraw then
+				Whitelist.redraw()
+			end
+		end)
+	end)
+end
+
 -- Enemies.
 
 ---Start listening to a fighter.
 ---@param model Instance
 function Enemies.add(model)
-	if Enemies.byModel[model] or not model:IsA("Model") or playersService:GetPlayerFromCharacter(model) == localPlayer then
+	if Enemies.byModel[model] or not model:IsA("Model") or playersService:GetPlayerFromCharacter(model) == localPlayer or Whitelist.hasModel(model) then
 		return
 	end
 
@@ -1865,6 +2473,7 @@ function Enemies.start()
 			return
 		end
 
+		Enemies.live = live
 		for _, model in ipairs(live:GetChildren()) do
 			Enemies.add(model)
 		end
@@ -1978,6 +2587,15 @@ function Gui.set(key, value)
 
 	if key == "sideM1" and not value then
 		SideDash.reset()
+	end
+
+	if key == "bdcM1" and not value then
+		Bdc.reset()
+	end
+
+	-- Who is ignored changed: listen to the right fighters.
+	if key == "whitelist" or key == "whitelistFriends" then
+		Whitelist.apply()
 	end
 
 	Config.queueSave()
@@ -2105,12 +2723,14 @@ function Gui.row(body, title, subtitle, left, right)
 	return row
 end
 
----A checkbox bound to a setting. The whole row can be pressed.
+---A checkbox row. The whole row can be pressed; `read` says whether it is ticked and `write` runs on a press.
 ---@param body Frame
 ---@param title string
 ---@param subtitle string?
----@param key string
-function Gui.toggle(body, title, subtitle, key)
+---@param read function
+---@param write function
+---@return function refresh Redraws the tick from `read`.
+function Gui.check(body, title, subtitle, read, write)
 	local row = Gui.row(body, title, subtitle, 46, 14)
 	local box = create("Frame", {
 		AnchorPoint = Vector2.new(0, 0.5),
@@ -2142,18 +2762,31 @@ function Gui.toggle(body, title, subtitle, key)
 	local hit = create("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "", AutoButtonColor = false }, row)
 
 	local function refresh()
-		local on = Settings[key] == true
+		local on = read() == true
 		edge.Color = on and COLORS.accent or COLORS.line
 		for _, bar in ipairs(tick) do
 			bar.Visible = on
 		end
 	end
 
-	Gui.bindRefresh(key, refresh)
 	refresh()
-	connect(hit.MouseButton1Click, function()
+	connect(hit.MouseButton1Click, write)
+	return refresh
+end
+
+---A checkbox bound to a setting. The whole row can be pressed.
+---@param body Frame
+---@param title string
+---@param subtitle string?
+---@param key string
+function Gui.toggle(body, title, subtitle, key)
+	local refresh = Gui.check(body, title, subtitle, function()
+		return Settings[key]
+	end, function()
 		Gui.set(key, not Settings[key])
 	end)
+
+	Gui.bindRefresh(key, refresh)
 end
 
 ---A key bound to a setting: press, then press the new key. Backspace clears it, Escape cancels.
@@ -2198,7 +2831,7 @@ function Gui.keybind(body, title, subtitle, key)
 			else
 				-- One key does one thing.
 				local taken = false
-				for _, other in ipairs({ "keyMenu", "keyAutoBlock", "keySideM1" }) do
+				for _, other in ipairs({ "keyMenu", "keyAutoBlock", "keySideM1", "keyBdcM1" }) do
 					if other ~= key and Settings[other] == code.Name then
 						taken = true
 					end
@@ -2672,6 +3305,68 @@ function Gui.build()
 		return value .. " ms"
 	end)
 
+	local bdcTab = Gui.addTab("BDC M1")
+
+	local bdc = Gui.panel(bdcTab, "BDC M1", 1)
+	Gui.toggle(bdc, "BDC M1", "M1 the moment a backdash cancel starts", "bdcM1")
+	Gui.keybind(bdc, "Toggle key", nil, "keyBdcM1")
+	Gui.slider(bdc, "Reach", "M1 only when the enemy will be this close as it lands", "bdcReach", 4, 30, 1, studs)
+	Gui.stat(bdc, "BDC M1s", function()
+		return tostring(Stats.bdc)
+	end)
+	Gui.stat(bdc, "Last cancel", function()
+		return Stats.bdcLast
+	end)
+
+	local reachTab = Gui.addTab("M1 Reach")
+
+	local reach = Gui.panel(reachTab, "M1 Reach", 1)
+	Gui.toggle(reach, "M1 Reach", "Your M1 nudges the camera toward an enemy it would miss", "m1Reach")
+	Gui.keybind(reach, "Toggle key", nil, "keyM1Reach")
+	Gui.slider(reach, "Flick range", "Enemies this close can be reached", "reachRange", 4, 30, 1, studs)
+	Gui.slider(reach, "Max angle", "How far off your aim the enemy can be", "reachAngle", 10, 90, 5, function(value)
+		return value .. "°"
+	end)
+
+	local compTab = Gui.addTab("Comp")
+
+	local hitbox = Gui.panel(compTab, "Hitbox Abuse", 1)
+	Gui.toggle(hitbox, "Hitbox Abuse", "Turn for a moment on every M1 so the swing reaches the side", "hitbox")
+	Gui.toggle(hitbox, "Silent lock", "Turn only the character, not the camera", "hitboxSilent")
+	Gui.toggle(hitbox, "Show hitbox", "Outline the box in front of you", "hitboxShow")
+	Gui.slider(hitbox, "Angle", "How far the turn is", "hitboxAngle", 0, 180, 1, function(value)
+		return value .. "°"
+	end)
+	Gui.slider(hitbox, "Duration", "How long the turn is held", "hitboxDuration", 10, 500, 10, function(value)
+		return value .. " ms"
+	end)
+	Gui.slider(hitbox, "Delay", "Wait after the M1 before the turn", "hitboxDelay", 0, 200, 5, function(value)
+		return value .. " ms"
+	end)
+
+	local tenths = function(value)
+		return string.format("%.1f s", value / 10)
+	end
+
+	local loopV2 = Gui.panel(compTab, "Loop Dash V2", 2)
+	Gui.toggle(loopV2, "Loop Dash V2", "After your uppercut, jump, dash and lock onto the nearest enemy", "loopV2")
+	Gui.toggle(loopV2, "Jump assist", "A higher, surer jump", "loopV2Jump")
+	Gui.slider(loopV2, "Jump height", nil, "loopV2JumpHeight", 10, 100, 1, function(value)
+		return tostring(value)
+	end)
+	Gui.slider(loopV2, "Delay", "Wait after the uppercut", "loopV2Delay", 0, 10, 1, tenths)
+	Gui.slider(loopV2, "First flick delay", "Wait between the dash and the lock", "loopV2Flick", 0, 10, 1, tenths)
+	Gui.slider(loopV2, "Smoothness", "How fast the turn toward the enemy is", "loopV2Smooth", 1, 1000, 10, function(value)
+		return tostring(value)
+	end)
+
+	local lethal = Gui.panel(compTab, "Lethal Dash", 1)
+	Gui.toggle(lethal, "Lethal Dash", "After your lethal move, jump, dash and lock onto the nearest enemy", "lethalDash")
+	Gui.slider(lethal, "First flick delay", "Wait between the dash and the lock", "lethalFlick", 0, 10, 1, tenths)
+	Gui.slider(lethal, "Smoothness", "How fast the turn toward the enemy is", "lethalSmooth", 20, 1000, 10, function(value)
+		return tostring(value)
+	end)
+
 	local shoveTab = Gui.addTab("Shove & Consec")
 
 	local shove = Gui.panel(shoveTab, "Shove M1", 1)
@@ -2697,6 +3392,101 @@ function Gui.build()
 	Gui.stat(consec, "Consecutive blocks", function()
 		return tostring(Stats.consecs)
 	end)
+
+	-- Whitelist: players the features ignore.
+	local whitelist = Gui.addTab("Whitelist")
+
+	local friendBody = Gui.panel(whitelist, "Friends", 1)
+	Gui.toggle(friendBody, "Friend check", "Ignore everyone on your friends list", "whitelistFriends")
+	Gui.stat(friendBody, "Ignored now", function()
+		local count = 0
+		for _, player in ipairs(playersService:GetPlayers()) do
+			if player ~= localPlayer and Whitelist.has(player) then
+				count = count + 1
+			end
+		end
+
+		return tostring(count)
+	end)
+
+	local listBody = Gui.panel(whitelist, "Players in server", 2)
+	local emptyNote = label(listBody, {
+		Size = UDim2.new(1, 0, 0, 38),
+		Text = "No other players",
+		TextColor3 = COLORS.dim,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		LayoutOrder = 2,
+	})
+
+	local playerRows = {}
+	local shownSignature = nil
+
+	---Redraw every tick from the list: ticked when the player is ignored.
+	local function paintRows()
+		for _, refresh in ipairs(playerRows) do
+			refresh()
+		end
+	end
+
+	---One row per other player: the display name, the username under it, and a tick beside it.
+	local function rebuildPlayers()
+		for _, child in ipairs(listBody:GetChildren()) do
+			if child:IsA("Frame") and child.LayoutOrder > 1 then
+				child:Destroy()
+			end
+		end
+
+		table.clear(playerRows)
+		Gui.orders[listBody] = 1
+
+		local players = {}
+		for _, player in ipairs(playersService:GetPlayers()) do
+			if player ~= localPlayer then
+				table.insert(players, player)
+			end
+		end
+
+		table.sort(players, function(a, b)
+			return string.lower(a.DisplayName) < string.lower(b.DisplayName)
+		end)
+
+		emptyNote.Visible = #players == 0
+		emptyNote.LayoutOrder = 2
+		Gui.orders[listBody] = 2
+		for _, player in ipairs(players) do
+			local friend = Whitelist.friends[player.UserId] == true
+			local refresh = Gui.check(listBody, player.DisplayName, "@" .. player.Name .. (friend and "  -  friend" or ""), function()
+				return Whitelist.has(player)
+			end, function()
+				Gui.set("whitelist", Whitelist.listFor(player, not Whitelist.manual(player)))
+			end)
+
+			table.insert(playerRows, refresh)
+		end
+	end
+
+	---Rebuild the list when someone joins, leaves or turns out to be a friend; otherwise only redraw the ticks.
+	function Whitelist.redraw()
+		local parts = {}
+		for _, player in ipairs(playersService:GetPlayers()) do
+			if player ~= localPlayer then
+				table.insert(parts, player.UserId .. (Whitelist.friends[player.UserId] and "f" or ""))
+			end
+		end
+
+		table.sort(parts)
+		local signature = table.concat(parts, ",")
+		if signature ~= shownSignature then
+			shownSignature = signature
+			rebuildPlayers()
+		else
+			paintRows()
+		end
+	end
+
+	Gui.bindRefresh("whitelist", paintRows)
+	Gui.bindRefresh("whitelistFriends", paintRows)
+	Whitelist.redraw()
 
 	-- Utility.
 	Gui.sidebarHeader("Utility")
@@ -2809,6 +3599,709 @@ local function onInput(input, processed)
 	elseif input.KeyCode == keyOf("keySideM1") then
 		Gui.set("sideM1", not Settings.sideM1)
 		Gui.notify("Side Dash M1 " .. (Settings.sideM1 and "on" or "off"))
+	elseif input.KeyCode == keyOf("keyBdcM1") then
+		Gui.set("bdcM1", not Settings.bdcM1)
+		Gui.notify("BDC M1 " .. (Settings.bdcM1 and "on" or "off"))
+	elseif input.KeyCode == keyOf("keyM1Reach") then
+		Gui.set("m1Reach", not Settings.m1Reach)
+		Gui.notify("M1 Reach " .. (Settings.m1Reach and "on" or "off"))
+	end
+end
+
+-- M1 Reach.
+
+-- The nudge is held this long after a click, and is skipped when the enemy is already this close to where we look.
+local REACH_HOLD = 0.15
+local REACH_MIN_ANGLE = 3
+
+local Reach = { bound = false, untilAt = 0, target = nil }
+
+---Turn an angle into the shortest way round.
+---@param angle number
+---@return number
+local function wrapAngle(angle)
+	return math.atan2(math.sin(angle), math.cos(angle))
+end
+
+---The enemy to nudge toward: inside the flick range and inside the angle, the one nearest where the camera looks.
+---@param camera Camera
+---@param myPos Vector3
+---@return BasePart?
+function Reach.pick(camera, myPos)
+	local look = camera.CFrame.LookVector
+	local lookYaw = math.atan2(-look.X, -look.Z)
+	local limit = math.rad(Settings.reachAngle)
+	local best, bestAngle = nil, math.huge
+
+	for _, record in pairs(Enemies.byModel) do
+		local root = record.ready and record.alive and record.root
+		local humanoid = record.humanoid
+		if root and root.Parent and humanoid and humanoid.Health > 0 and not hasChild(record.model, IGNORE_M1) then
+			local offset = root.Position - myPos
+			if offset.Magnitude <= Settings.reachRange then
+				local angle = math.abs(wrapAngle(math.atan2(-offset.X, -offset.Z) - lookYaw))
+				if angle <= limit and angle < bestAngle then
+					best, bestAngle = root, angle
+				end
+			end
+		end
+	end
+
+	if best and bestAngle < math.rad(REACH_MIN_ANGLE) then
+		return nil
+	end
+
+	return best
+end
+
+---Turn the camera around the character toward the target, keeping its height and distance.
+function Reach.apply()
+	local target = Reach.target
+	local camera = workspace.CurrentCamera
+	local character = localPlayer.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if not (target and target.Parent and camera and root) or os.clock() >= Reach.untilAt then
+		Reach.stop()
+		return
+	end
+
+	local look = camera.CFrame.LookVector
+	local offset = target.Position - root.Position
+	if offset.Magnitude < 0.1 then
+		return
+	end
+
+	local turn = wrapAngle(math.atan2(-offset.X, -offset.Z) - math.atan2(-look.X, -look.Z))
+	local pivot = CFrame.new(root.Position)
+	camera.CFrame = pivot * CFrame.Angles(0, turn, 0) * pivot:Inverse() * camera.CFrame
+end
+
+---Let the camera go back to the game's own control.
+function Reach.stop()
+	Reach.target = nil
+	Reach.untilAt = 0
+	if Reach.bound then
+		Reach.bound = false
+		pcall(runService.UnbindFromRenderStep, runService, "OweraM1Reach")
+	end
+end
+
+---Our own M1 click: nudge toward an enemy that the click would otherwise miss.
+---@param input InputObject
+---@param processed boolean
+function Reach.onClick(input, processed)
+	if input.UserInputType ~= Enum.UserInputType.MouseButton1 or processed or not Settings.m1Reach then
+		return
+	end
+
+	local camera = workspace.CurrentCamera
+	local myPos = getSelf()
+	if not (camera and myPos) or selfDown() then
+		return
+	end
+
+	local target = Reach.pick(camera, myPos)
+	if not target then
+		return
+	end
+
+	Reach.target = target
+	Reach.untilAt = os.clock() + REACH_HOLD
+	Reach.apply()
+
+	-- The camera script writes the camera every frame; the nudge is written after it for as long as it is held.
+	if not Reach.bound and Reach.target then
+		Reach.bound = true
+		runService:BindToRenderStep("OweraM1Reach", Enum.RenderPriority.Camera.Value + 1, Reach.apply)
+	end
+end
+
+-- Comp: Hitbox Abuse, Loop Dash V2 and Lethal Dash.
+
+-- The animations that start the dashes, and the one an enemy plays while it blocks.
+local COMP_UPPERCUT_ID = "10503381238"
+local COMP_LETHAL_ID = "12296113986"
+local COMP_BLOCK_ID = "10471478869"
+
+-- Loop Dash V2: how long it locks on, how far it looks for an enemy, how long it rests, the jump's debounce.
+local LOOP_LOCK = 1.5
+local LOOP_RADIUS = 50
+local LOOP_REST = 1
+local LOOP_JUMP_DEBOUNCE = 0.18
+
+-- Lethal Dash: the wait after the lethal move, how long it locks on, how far it looks, the jump's speed.
+local LETHAL_WAIT = 1.625
+local LETHAL_LOCK = 1.6
+local LETHAL_RADIUS = 25
+local LETHAL_JUMP = 70
+
+-- The dash press, and the size of the hitbox outline.
+local COMP_DASH = { Dash = Enum.KeyCode.W, Key = Enum.KeyCode.Q, Goal = "KeyPress" }
+local HITBOX_SIZE = Vector3.new(8, 5, 8)
+
+local Comp = {
+	off = true,
+	animation = nil,
+	added = nil,
+	checker = nil,
+	renderer = nil,
+	namecall = false,
+	blocked = false,
+	loop = { busy = false, jumpReady = true, lock = nil },
+	lethal = { busy = false, lock = nil },
+	hitbox = { busy = false, part = nil, box = nil },
+}
+
+---Your character's parts, or nil while one is missing.
+---@return Model?, Humanoid?, BasePart?
+function Comp.parts()
+	local character = localPlayer.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if humanoid and root and humanoid.Health > 0 then
+		return character, humanoid, root
+	end
+
+	return nil
+end
+
+---Whether an animation id is playing on a humanoid.
+---@param humanoid Humanoid
+---@param id string
+---@return boolean
+function Comp.plays(humanoid, id)
+	local source = humanoid:FindFirstChildOfClass("Animator") or humanoid
+	local ok, tracks = pcall(source.GetPlayingAnimationTracks, source)
+	if not ok then
+		return false
+	end
+
+	for _, track in ipairs(tracks) do
+		local animation = track.Animation
+		if animation and string.find(animation.AnimationId, id, 1, true) then
+			return true
+		end
+	end
+
+	return false
+end
+
+---Whether any other fighter is blocking right now. Loop Dash V2 and Lethal Dash stand down while one is.
+---@return boolean
+function Comp.scanBlock()
+	local live = workspace:FindFirstChild("Live")
+	if not live then
+		return false
+	end
+
+	for _, model in ipairs(live:GetChildren()) do
+		if model:IsA("Model") and model ~= localPlayer.Character then
+			local humanoid = model:FindFirstChildOfClass("Humanoid")
+			if humanoid and humanoid.Health > 0 and Comp.plays(humanoid, COMP_BLOCK_ID) then
+				return true
+			end
+		end
+	end
+
+	return false
+end
+
+---The nearest player or dummy in range, not whitelisted.
+---@param radius number
+---@return BasePart?
+function Comp.nearest(radius)
+	local live = workspace:FindFirstChild("Live")
+	local _, _, root = Comp.parts()
+	if not (live and root) then
+		return nil
+	end
+
+	local best, bestDistance = nil, radius
+	for _, model in ipairs(live:GetChildren()) do
+		local target = model:IsA("Model") and model ~= localPlayer.Character and model:FindFirstChild("HumanoidRootPart")
+		local humanoid = target and model:FindFirstChildOfClass("Humanoid")
+		local isFighter = humanoid and (model.Name == "Weakest Dummy" or playersService:GetPlayerFromCharacter(model) ~= nil)
+		if isFighter and humanoid.Health > 0 and not Whitelist.hasModel(model) then
+			local distance = (target.Position - root.Position).Magnitude
+			if distance <= bestDistance then
+				best, bestDistance = target, distance
+			end
+		end
+	end
+
+	return best
+end
+
+---Wait, a frame at a time, while a condition holds. Returns false the moment it stops holding.
+---@param seconds number
+---@param holds function
+---@return boolean
+function Comp.wait(seconds, holds)
+	local startAt = os.clock()
+	while os.clock() - startAt < seconds do
+		if not holds() then
+			return false
+		end
+
+		runService.Heartbeat:Wait()
+	end
+
+	return holds()
+end
+
+---Turn the root toward a part on the flat, easing by how smooth the setting is. Runs until the time is up, the part is
+---gone, or the dash is switched off or blocked. The returned function stops it.
+---@param target BasePart
+---@param seconds number
+---@param alphaOf function Takes the frame time, gives how much of the turn to take.
+---@param enabled function
+---@return function
+function Comp.lockOn(target, seconds, alphaOf, enabled)
+	local _, _, root = Comp.parts()
+	if not root or seconds <= 0 then
+		return function() end
+	end
+
+	local startAt = os.clock()
+	local connection
+	connection = runService.RenderStepped:Connect(function(dt)
+		if not (enabled() and not Comp.blocked and target.Parent and root.Parent) or os.clock() - startAt >= seconds then
+			connection:Disconnect()
+			return
+		end
+
+		local position = root.Position
+		local aim = Vector3.new(target.Position.X, position.Y, target.Position.Z)
+		if (aim - position).Magnitude < 0.001 then
+			return
+		end
+
+		local goal = CFrame.new(position, aim)
+		local alpha = alphaOf(dt)
+		if alpha >= 0.999999 then
+			root.CFrame = goal
+		else
+			local mixed = root.CFrame:Lerp(goal, alpha)
+			root.CFrame = CFrame.new(position) * CFrame.fromMatrix(Vector3.new(), mixed.RightVector, mixed.UpVector)
+		end
+	end)
+
+	return function()
+		connection:Disconnect()
+	end
+end
+
+-- Loop Dash V2.
+
+---How much of the turn one frame takes.
+---@param dt number
+---@return number
+local function loopAlpha(dt)
+	local smooth = math.clamp(Settings.loopV2Smooth, 1, 10000)
+	if smooth >= 1000 then
+		return 1
+	end
+
+	return math.clamp(1 - math.exp(-0.02 * smooth * dt), 0, 1)
+end
+
+---Jump as high as the setting says: a jump, and the speed on top of it.
+---@param humanoid Humanoid
+---@param root BasePart
+function Comp.assistJump(humanoid, root)
+	if not Comp.loop.jumpReady then
+		return
+	end
+
+	Comp.loop.jumpReady = false
+	pcall(function()
+		humanoid.PlatformStand = false
+		humanoid.Jump = true
+		humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+		local velocity = root.AssemblyLinearVelocity
+		root.AssemblyLinearVelocity = Vector3.new(velocity.X, Settings.loopV2JumpHeight, velocity.Z)
+	end)
+
+	task.delay(LOOP_JUMP_DEBOUNCE, function()
+		Comp.loop.jumpReady = true
+	end)
+end
+
+---The whole Loop Dash V2: after the uppercut, wait, jump, dash, then lock on to the nearest enemy.
+function Comp.runLoop()
+	local loop = Comp.loop
+	if loop.busy or not Settings.loopV2 or Comp.blocked then
+		return
+	end
+
+	loop.busy = true
+
+	local function enabled()
+		return Settings.loopV2 and not Comp.off
+	end
+
+	local function live()
+		return enabled() and not Comp.blocked
+	end
+
+	local _, humanoid, root = Comp.parts()
+	local autoRotate = humanoid and humanoid.AutoRotate
+	local ok, err = pcall(function()
+		if not live() or not Comp.wait(Settings.loopV2Delay / 10, live) then
+			return
+		end
+
+		_, humanoid, root = Comp.parts()
+		if not humanoid then
+			return
+		end
+
+		autoRotate = humanoid.AutoRotate
+		humanoid.AutoRotate = false
+
+		if Settings.loopV2Jump then
+			Comp.assistJump(humanoid, root)
+		else
+			humanoid.Jump = true
+			humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+		end
+
+		send(COMP_DASH)
+		if not Comp.wait(Settings.loopV2Flick / 10, live) then
+			return
+		end
+
+		local target = Comp.nearest(LOOP_RADIUS)
+		if target then
+			loop.lock = Comp.lockOn(target, LOOP_LOCK, loopAlpha, live)
+		end
+
+		-- The character stays unturned by the game for as long as the lock holds.
+		Comp.wait(math.max(LOOP_LOCK, 1.2), live)
+	end)
+
+	if loop.lock then
+		loop.lock()
+		loop.lock = nil
+	end
+
+	if humanoid and humanoid.Parent and autoRotate ~= nil then
+		humanoid.AutoRotate = autoRotate
+	end
+
+	if not ok then
+		warn("[owera] loop dash v2: " .. tostring(err))
+	end
+
+	task.delay(LOOP_REST, function()
+		loop.busy = false
+	end)
+end
+
+-- Lethal Dash.
+
+---How much of the turn one frame takes.
+---@param dt number
+---@return number
+local function lethalAlpha(dt)
+	local weight = 0.6 + 119.4 * (math.clamp(Settings.lethalSmooth, 0, 1000) / 1000) ^ 2
+	return math.clamp(1 - math.exp(-weight * dt), 0, 1)
+end
+
+---The whole Lethal Dash: long after the lethal move, jump, dash three times, then lock on.
+function Comp.runLethal()
+	local lethal = Comp.lethal
+	if lethal.busy or not Settings.lethalDash or Comp.blocked then
+		return
+	end
+
+	lethal.busy = true
+
+	local function live()
+		return Settings.lethalDash and not Comp.off and not Comp.blocked
+	end
+
+	local _, humanoid, root
+	local autoRotate
+	local ok, err = pcall(function()
+		if not Comp.wait(LETHAL_WAIT, live) then
+			return
+		end
+
+		_, humanoid, root = Comp.parts()
+		if not humanoid then
+			return
+		end
+
+		autoRotate = humanoid.AutoRotate
+		humanoid.AutoRotate = false
+
+		-- A jump that has to take: three tries, then the speed.
+		for _ = 1, 3 do
+			humanoid.Jump = true
+			humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+			runService.Heartbeat:Wait()
+		end
+
+		local velocity = root.AssemblyLinearVelocity
+		root.AssemblyLinearVelocity = Vector3.new(velocity.X, LETHAL_JUMP, velocity.Z)
+
+		for _ = 1, 3 do
+			send(COMP_DASH)
+			runService.Heartbeat:Wait()
+		end
+
+		if not Comp.wait(Settings.lethalFlick / 10, live) then
+			return
+		end
+
+		local target = Comp.nearest(LETHAL_RADIUS)
+		if target then
+			lethal.lock = Comp.lockOn(target, LETHAL_LOCK, lethalAlpha, live)
+		end
+
+		Comp.wait(math.max(LETHAL_LOCK, 1.2), live)
+	end)
+
+	if lethal.lock then
+		lethal.lock()
+		lethal.lock = nil
+	end
+
+	if humanoid and humanoid.Parent and autoRotate ~= nil then
+		humanoid.AutoRotate = autoRotate
+	end
+
+	if not ok then
+		warn("[owera] lethal dash: " .. tostring(err))
+	end
+
+	lethal.busy = false
+end
+
+-- Hitbox Abuse.
+
+---Turn the character by an angle, and the camera around it, so the next swing's hitbox points that way.
+---@param root BasePart
+---@param degrees number
+---@param withCamera boolean
+local function hitboxTurn(root, degrees, withCamera)
+	root.CFrame = root.CFrame * CFrame.Angles(0, math.rad(degrees), 0)
+
+	local camera = workspace.CurrentCamera
+	if withCamera and camera then
+		local pivot = CFrame.new(root.Position)
+		camera.CFrame = pivot * CFrame.Angles(0, math.rad(degrees), 0) * pivot:Inverse() * camera.CFrame
+	end
+end
+
+---An M1 of ours: turn for a moment so the swing's box reaches the side, then turn back.
+function Comp.onM1()
+	local hitbox = Comp.hitbox
+	if not Settings.hitbox or hitbox.busy or Comp.off then
+		return
+	end
+
+	hitbox.busy = true
+
+	local ok, err = pcall(function()
+		if Settings.hitboxDelay > 0 then
+			task.wait(Settings.hitboxDelay / 1000)
+		end
+
+		local _, humanoid, root = Comp.parts()
+		if not humanoid then
+			return
+		end
+
+		local autoRotate = humanoid.AutoRotate
+		humanoid.AutoRotate = false
+
+		local angle = Settings.hitboxAngle
+		local withCamera = not Settings.hitboxSilent
+		hitboxTurn(root, angle, withCamera)
+
+		task.wait(Settings.hitboxDuration / 1000)
+
+		if humanoid.Parent and root.Parent then
+			hitboxTurn(root, -angle, withCamera)
+			humanoid.AutoRotate = autoRotate
+		end
+	end)
+
+	hitbox.busy = false
+
+	if not ok then
+		warn("[owera] hitbox abuse: " .. tostring(err))
+	end
+end
+
+---Draw or remove the outline of the box in front of the character, every frame.
+function Comp.drawHitbox()
+	local hitbox = Comp.hitbox
+	local _, _, root = Comp.parts()
+
+	if not (Settings.hitboxShow and root) then
+		if hitbox.part then
+			hitbox.part:Destroy()
+			hitbox.part = nil
+			hitbox.box = nil
+		end
+
+		return
+	end
+
+	if not (hitbox.part and hitbox.part.Parent) then
+		local part = Instance.new("Part")
+		part.Name = "OweraHitbox"
+		part.Size = HITBOX_SIZE
+		part.Transparency = 1
+		part.Anchored = true
+		part.CanCollide = false
+		part.CanQuery = false
+		part.CanTouch = false
+		part.Parent = workspace
+
+		local box = Instance.new("SelectionBox")
+		box.Adornee = part
+		box.LineThickness = 0.05
+		box.Color3 = Color3.fromRGB(190, 120, 144)
+		box.Transparency = 0.5
+		box.Parent = part
+
+		hitbox.part = part
+		hitbox.box = box
+	end
+
+	hitbox.part.CFrame = root.CFrame * CFrame.new(0, 0, -(HITBOX_SIZE.Z / 2 - 1))
+end
+
+-- Hooks.
+
+---The game sent an M1: Hitbox Abuse answers it. This catches the touch button as well as the mouse, because both end
+---in the same message.
+---@param payload any
+local function onGameSend(payload)
+	if type(payload) == "table" and payload.Goal == "LeftClick" then
+		task.defer(Comp.onM1)
+	end
+end
+
+---Listen to the animations of the current character.
+---@param character Model
+local function compHook(character)
+	if Comp.animation then
+		Comp.animation:Disconnect()
+		Comp.animation = nil
+	end
+
+	local humanoid = character:WaitForChild("Humanoid", 10)
+	if not humanoid or Comp.off or localPlayer.Character ~= character then
+		return
+	end
+
+	Comp.animation = humanoid.AnimationPlayed:Connect(function(track)
+		local animation = track.Animation
+		local id = animation and animation.AnimationId
+		if not id then
+			return
+		end
+
+		if Settings.loopV2 and string.find(id, COMP_UPPERCUT_ID, 1, true) then
+			task.spawn(Comp.runLoop)
+		elseif Settings.lethalDash and string.find(id, COMP_LETHAL_ID, 1, true) then
+			task.spawn(Comp.runLethal)
+		end
+	end)
+end
+
+---Start the features.
+function Comp.start()
+	Comp.off = false
+
+	Comp.added = localPlayer.CharacterAdded:Connect(function(character)
+		Comp.loop.busy = false
+		Comp.lethal.busy = false
+		task.spawn(compHook, character)
+	end)
+
+	if localPlayer.Character then
+		task.spawn(compHook, localPlayer.Character)
+	end
+
+	-- Whether another fighter is blocking, a few times a second.
+	local elapsed = 0
+	Comp.checker = runService.Heartbeat:Connect(function(dt)
+		if not (Settings.loopV2 or Settings.lethalDash) then
+			Comp.blocked = false
+			return
+		end
+
+		elapsed += dt
+		if elapsed >= 0.12 then
+			elapsed = 0
+			Comp.blocked = Comp.scanBlock()
+		end
+	end)
+
+	Comp.renderer = runService.RenderStepped:Connect(Comp.drawHitbox)
+
+	-- The game's own M1 click goes through the message hook; without hooks the mouse is used instead.
+	if hookmetamethod and getnamecallmethod and newcclosure then
+		Comp.namecall = true
+		local original
+		original = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+			if Comp.namecall and getnamecallmethod() == "FireServer" and not (checkcaller and checkcaller()) then
+				local ok, name = pcall(function()
+					return self.Name
+				end)
+				if ok and name == "Communicate" then
+					onGameSend((...))
+				end
+			end
+
+			return original(self, ...)
+		end))
+	else
+		Comp.input = userInputService.InputBegan:Connect(function(input, processed)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 and not processed then
+				task.defer(Comp.onM1)
+			end
+		end)
+	end
+end
+
+---Stop the features and give back what they held.
+function Comp.reset()
+	Comp.off = true
+	Comp.namecall = false
+
+	for _, key in ipairs({ "animation", "added", "checker", "renderer", "input" }) do
+		if Comp[key] then
+			Comp[key]:Disconnect()
+			Comp[key] = nil
+		end
+	end
+
+	for _, feature in ipairs({ Comp.loop, Comp.lethal }) do
+		if feature.lock then
+			feature.lock()
+			feature.lock = nil
+		end
+
+		feature.busy = false
+	end
+
+	Comp.hitbox.busy = false
+	if Comp.hitbox.part then
+		Comp.hitbox.part:Destroy()
+		Comp.hitbox.part = nil
+		Comp.hitbox.box = nil
+	end
+
+	local _, humanoid = Comp.parts()
+	if humanoid then
+		humanoid.AutoRotate = true
 	end
 end
 
@@ -2830,13 +4323,15 @@ end
 ---Side dash M1 and the turn toward the dasher run before the physics step as well, so a dash is answered a frame sooner.
 ---@param dt number
 local function onPreSimulation(dt)
-	if not Settings.sideM1 then
+	if not Settings.sideM1 and not Settings.bdcM1 then
 		return
 	end
 
 	local now = os.clock()
 	local ok, message = pcall(function()
-		SideDash.step(now, getSelf())
+		local myPos = getSelf()
+		SideDash.step(now, myPos)
+		Bdc.step(now, myPos)
 		Face.step(now)
 	end)
 	if not ok and now - (Owera.errorAt or 0) > 5 then
@@ -2857,6 +4352,8 @@ function Owera.detach()
 	end
 
 	AutoBlock.reset()
+	Reach.stop()
+	Comp.reset()
 	Config.save()
 	if Gui.gui then
 		Gui.gui:Destroy()
@@ -2884,13 +4381,16 @@ local function initialize()
 		end
 	end)
 	connect(userInputService.InputBegan, onInput)
+	connect(userInputService.InputBegan, Reach.onClick)
 	connect(runService.PreSimulation, onPreSimulation)
 	connect(runService.Heartbeat, onHeartbeat)
 	connect(localPlayer.CharacterRemoving, function()
 		AutoBlock.reset()
 	end)
 
+	Whitelist.start()
 	Enemies.start()
+	Comp.start()
 	shared.Owera = Owera
 	Gui.notify("Owera " .. VERSION .. " loaded")
 end
