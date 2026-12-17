@@ -9,9 +9,25 @@ end
 -- Module table.
 local Owera = {}
 
+-- Run one subsystem on its own, so its error cannot skip the others. Errors are reported with a traceback,
+-- at most once every five seconds per name.
+Owera.errorAt = {}
+function Owera.guard(name, callback, ...)
+	local ok, message = xpcall(callback, debug.traceback, ...)
+	if not ok then
+		local now = os.clock()
+		if not Owera.errorAt[name] or now - Owera.errorAt[name] >= 5 then
+			Owera.errorAt[name] = now
+			warn("[owera] " .. name .. ": " .. tostring(message))
+		end
+	end
+
+	return ok
+end
+
 -- A second execution replaces the first instead of running beside it.
 if shared.Owera then
-	pcall(shared.Owera.detach)
+	Owera.guard("previous detach", shared.Owera.detach)
 end
 
 -- Constants.
@@ -39,7 +55,7 @@ local RENEW = 0.2
 local AFTER_WINDOW = 0.45
 local FACE_FOR = 0.15
 
--- Shove M1 and Consecutive Block both look at enemies inside this tested range.
+-- Shove M1 looks at enemies inside this tested range. Consecutive Block has its own Fixed range setting.
 local MOVE_RANGE = 10
 
 -- The animation of a shove, and of a set of consecutive punches.
@@ -283,6 +299,7 @@ local Settings = {
 	shoveDelay = 100,
 	consecBlock = false,
 	consecChance = 100,
+	consecRange = 8,
 	sideM1 = false,
 	bdcM1 = false,
 	bdcReach = 12,
@@ -321,6 +338,7 @@ local RANGES = {
 	bgDim = { 0, 100 },
 	panelAlpha = { 0, 100 },
 	consecChance = { 0, 100 },
+	consecRange = { 4, 20 },
 	bdcReach = { 4, 30 },
 	loopV2JumpHeight = { 10, 100 },
 	loopV2Delay = { 0, 10 },
@@ -345,96 +363,192 @@ end
 
 -- Config.
 
----Write a file without ever leaving it half written: to a copy first, read back, then swapped in.
+local Config = { lastText = nil, queued = false, loaded = false, closed = false, keys = {} }
+
+-- Only real enum items. Indexing Enum.KeyCode also succeeds for methods such as GetEnumItems.
+for _, item in ipairs(Enum.KeyCode:GetEnumItems()) do
+	Config.keys[item.Name] = item
+end
+
+---Read one config file. data is nil unless the text is JSON holding at least one known setting.
+---@param path string
+---@return table? data, string? text, boolean exists
+function Config.read(path)
+	if not isfile(path) then
+		return nil, nil, false
+	end
+
+	local readOk, text = pcall(readfile, path)
+	if not readOk or type(text) ~= "string" then
+		return nil, nil, true
+	end
+
+	local ok, data = pcall(httpService.JSONDecode, httpService, text)
+	if ok and type(data) == "table" then
+		for key in pairs(DEFAULTS) do
+			if data[key] ~= nil then
+				return data, text, true
+			end
+		end
+	end
+
+	return nil, text, true
+end
+
+---Write and read back, raising when the two differ.
 ---@param path string
 ---@param text string
----@return boolean
+function Config.put(path, text)
+	writefile(path, text)
+	if readfile(path) ~= text then
+		error(path .. " did not read back")
+	end
+end
+
+---Replace a config while a verified good copy stays on disk at every step.
+---@param path string
+---@param text string
+---@return boolean ok, string? message
 local function writeSafe(path, text)
-	local temp = path .. ".tmp"
-	return (pcall(function()
-		writefile(temp, text)
-		if readfile(temp) ~= text then
-			error("the copy did not read back")
+	return pcall(function()
+		local temp = path .. ".tmp"
+
+		-- The last good copy goes to .bak before the temp file, which may be that copy, is overwritten.
+		local data, good = Config.read(path)
+		if not data then
+			data, good = Config.read(temp)
 		end
 
-		writefile(path, text)
-		if delfile and isfile(temp) then
-			delfile(temp)
+		if data then
+			Config.put(path .. ".bak", good)
 		end
-	end))
+
+		Config.put(temp, text)
+
+		local ok, message = pcall(Config.put, path, text)
+		if not ok then
+			if data then
+				pcall(Config.put, path, good)
+			end
+
+			error(message, 0)
+		end
+
+		if delfile and isfile(temp) then
+			pcall(delfile, temp)
+		end
+	end)
 end
 
 ---Whether a key setting names a real key, or None.
 ---@param name any
 ---@return boolean
 local function validKey(name)
-	if name == "None" then
-		return true
-	end
-
-	return type(name) == "string" and (pcall(function()
-		return Enum.KeyCode[name]
-	end))
+	return name == "None" or (type(name) == "string" and Config.keys[name] ~= nil)
 end
 
-local Config = { lastText = nil, queued = false }
-
----Load the saved settings over the defaults. A value of the wrong type or outside its range is skipped.
+---Load the saved settings over the defaults: the file, else the temp copy, else the backup. A value of the wrong
+---type, outside its range or not a valid option keeps its default and is reported.
 function Config.load()
 	if not (isfile and readfile) then
 		return
 	end
 
 	local data
-	for _, path in ipairs({ CONFIG_FILE, CONFIG_FILE .. ".tmp" }) do
-		if isfile(path) then
-			local ok, decoded = pcall(function()
-				return httpService:JSONDecode(readfile(path))
-			end)
-			if ok and type(decoded) == "table" then
-				data = decoded
-				break
+	local damaged = {}
+	for _, suffix in ipairs({ "", ".tmp", ".bak" }) do
+		local path = CONFIG_FILE .. suffix
+		local decoded, text, exists = Config.read(path)
+		if decoded then
+			data = decoded
+			if suffix ~= "" then
+				warn("[owera] config recovered from " .. path)
 			end
+
+			break
+		elseif exists then
+			table.insert(damaged, { path = path, text = text })
 		end
 	end
 
 	if not data then
+		-- Nothing usable. Saving stays off unless every damaged file could be set aside first.
+		local preserved = true
+		for _, file in ipairs(damaged) do
+			local ok = file.text ~= nil and writefile ~= nil and pcall(Config.put, file.path .. ".corrupt", file.text)
+			preserved = preserved and ok
+		end
+
+		Config.loaded = preserved
+		if #damaged > 0 then
+			warn("[owera] config unreadable, using defaults. " .. (preserved and "Originals kept as .corrupt" or "Saving is off for this session"))
+		end
+
 		return
 	end
 
 	for key, default in pairs(DEFAULTS) do
 		local value = data[key]
 		local range = RANGES[key]
-		if type(value) == type(default) then
-			if type(value) == "number" then
-				if value == value and (not range or (value >= range[1] and value <= range[2])) then
-					Settings[key] = value
-				end
-			elseif string.sub(key, 1, 3) ~= "key" or validKey(value) then
-				Settings[key] = value
-			end
+		local valid = type(value) == type(default)
+		if valid and type(value) == "number" then
+			-- value == value rejects NaN; the range rejects infinities.
+			valid = value == value and (not range or (value >= range[1] and value <= range[2]))
+		elseif valid and string.sub(key, 1, 3) == "key" then
+			valid = validKey(value)
+		end
+
+		if valid then
+			Settings[key] = value
+		elseif value ~= nil then
+			warn("[owera] config: invalid " .. key .. ", using the default")
 		end
 	end
 
 	Settings.whitelist = (string.gsub(Settings.whitelist, "[^%d,]", ""))
+
+	-- One key does one thing, the same rule the keybind buttons enforce.
+	local used = {}
+	for _, key in ipairs({ "keyMenu", "keyAutoBlock", "keySideM1", "keyBdcM1" }) do
+		local name = Settings[key]
+		if name ~= "None" then
+			if used[name] then
+				Settings[key] = DEFAULTS[key]
+				warn("[owera] config: " .. key .. " repeats another key, using the default")
+			else
+				used[name] = true
+			end
+		end
+	end
+
+	Config.loaded = true
 end
 
----Write the settings, only when they changed.
+---Write the settings, only when they changed. Nothing is written before a load or after detach.
 function Config.save()
-	if not writefile then
+	if not (writefile and readfile and isfile) or not Config.loaded or Config.closed then
 		return
 	end
 
-	pcall(function()
+	local ok, message = pcall(function()
 		if isfolder and makefolder and not isfolder(CONFIG_FOLDER) then
 			makefolder(CONFIG_FOLDER)
 		end
 
 		local text = httpService:JSONEncode(Settings)
-		if text ~= Config.lastText and writeSafe(CONFIG_FILE, text) then
+		if text ~= Config.lastText then
+			local written, reason = writeSafe(CONFIG_FILE, text)
+			if not written then
+				error(reason, 0)
+			end
+
 			Config.lastText = text
 		end
 	end)
+
+	if not ok then
+		warn("[owera] config not saved: " .. tostring(message))
+	end
 end
 
 ---Save a moment from now, so a dragged slider writes once.
@@ -513,6 +627,7 @@ function Block.update(now)
 	for owner, deadline in pairs(Block.holds) do
 		if deadline <= now then
 			Block.holds[owner] = nil
+			Block.floors[owner] = nil
 		elseif deadline > latest then
 			latest = deadline
 		end
@@ -969,7 +1084,7 @@ local function stepConsec(entry, now, myPos)
 
 	local distance = (record.root.Position - myPos).Magnitude
 	if entry.holding then
-		if distance > MOVE_RANGE + CONSEC_LEAVE then
+		if distance > Settings.consecRange + CONSEC_LEAVE then
 			return true
 		end
 
@@ -978,7 +1093,7 @@ local function stepConsec(entry, now, myPos)
 		return false
 	end
 
-	if distance > MOVE_RANGE or not isAimedAt(record.root, myPos, distance) then
+	if distance > Settings.consecRange or not isAimedAt(record.root, myPos, distance) then
 		return false
 	end
 
@@ -1445,7 +1560,7 @@ end
 local function burstSideways(record, myPos, now)
 	local root, humanoid = record.root, record.humanoid
 
-	-- Looked at before and after the physics step: the second look has nothing new, and would only blur the history.
+	-- Samples closer together than this (very high frame rates) would blur the history.
 	if record.motionFrame and now - record.motionFrame < 0.004 then
 		return false
 	end
@@ -1498,6 +1613,45 @@ local function burstSideways(record, myPos, now)
 	return math.abs(along) < SIDE_SIDEWAYS
 end
 
+---One enemy's share of a side dash frame, apart so that a bad record cannot stop the others.
+---@param record table
+---@param now number
+---@param myPos Vector3
+---@param closeRange number
+---@param reach number
+function SideDash.stepRecord(record, now, myPos, closeRange, reach)
+	local distance = (record.root.Position - myPos).Magnitude
+	if distance > reach then
+		record.planar, record.planarOlder, record.motionPos = nil, nil, nil
+		return
+	end
+
+	-- A dash seen by its animation but not yet answerable is tried again on every frame.
+	for track, seenAt in pairs(record.sideTracks) do
+		if not track.IsPlaying or now - seenAt > SIDE_TRACK_LIFE or record.sideDone[track] then
+			record.sideTracks[track] = nil
+		elseif startSide(record, myPos, now, track.TimePosition, track) then
+			record.sideDone[track] = true
+			record.sideTracks[track] = nil
+		end
+	end
+
+	-- Close in, the animations are listed as well, so a dash whose event was missed still counts.
+	if distance <= closeRange + SIDE_REACH_SLACK and now - (record.scanAt or 0) >= SIDE_SCAN then
+		record.scanAt = now
+		for _, track in ipairs(record.humanoid:GetPlayingAnimationTracks()) do
+			local id = animationId(track)
+			if id and SIDE_IDS[id] and not record.sideDone[track] and not record.sideTracks[track] then
+				SideDash.onTrack(record, track, id)
+			end
+		end
+	end
+
+	if burstSideways(record, myPos, now) then
+		startSide(record, myPos, now, nil)
+	end
+end
+
 ---One frame of side dash M1: every enemy in reach is watched for the movement of a dash, the side dash tracks seen
 ---so far are kept in sight until they are answered, and close enemies are checked for a track the event missed.
 ---@param now number
@@ -1521,35 +1675,7 @@ function SideDash.step(now, myPos)
 	local reach = SIDE_REACH_SLACK + math.max(closeRange, Settings.farMode and Settings.farRange or 0)
 	for model, record in pairs(Enemies.byModel) do
 		if record.ready and record.alive and model ~= localPlayer.Character and record.root.Parent and record.humanoid.Health > 0 then
-			local distance = (record.root.Position - myPos).Magnitude
-			if distance <= reach then
-				-- A dash seen by its animation but not yet answerable is tried again on every frame.
-				for track, seenAt in pairs(record.sideTracks) do
-					if not track.IsPlaying or now - seenAt > SIDE_TRACK_LIFE or record.sideDone[track] then
-						record.sideTracks[track] = nil
-					elseif startSide(record, myPos, now, track.TimePosition, track) then
-						record.sideDone[track] = true
-						record.sideTracks[track] = nil
-					end
-				end
-
-				-- Close in, the animations are listed as well, so a dash whose event was missed still counts.
-				if distance <= closeRange + SIDE_REACH_SLACK and now - (record.scanAt or 0) >= SIDE_SCAN then
-					record.scanAt = now
-					for _, track in ipairs(record.humanoid:GetPlayingAnimationTracks()) do
-						local id = animationId(track)
-						if id and SIDE_IDS[id] and not record.sideDone[track] and not record.sideTracks[track] then
-							SideDash.onTrack(record, track, id)
-						end
-					end
-				end
-
-				if burstSideways(record, myPos, now) then
-					startSide(record, myPos, now, nil)
-				end
-			else
-				record.planar, record.planarOlder, record.motionPos = nil, nil, nil
-			end
+			Owera.guard("side dash enemy", SideDash.stepRecord, record, now, myPos, closeRange, reach)
 		end
 	end
 end
@@ -1893,7 +2019,7 @@ function Bdc.sample(record, now)
 
 	record.bdcHealth = humanoid.Health
 
-	-- Twice in one frame sees the same positions: the second look has nothing new.
+	-- Samples closer together than this (very high frame rates) would blur the history.
 	if record.bdcAtFrame and now - record.bdcAtFrame < 0.004 then
 		return
 	end
@@ -1961,21 +2087,25 @@ function Bdc.step(now, myPos)
 	for model, record in pairs(Enemies.byModel) do
 		if record.ready and record.alive and model ~= localPlayer.Character and record.root.Parent and record.humanoid.Health > 0 then
 			if (record.root.Position - myPos).Magnitude <= Bdc.TRACK + 10 then
-				Bdc.sample(record, now)
+				Owera.guard("bdc sample", Bdc.sample, record, now)
 			else
 				record.bdcPrev, record.bdcOlder, record.bdcPos, record.bdcAtFrame = nil, nil, nil, nil
 			end
 		end
 	end
 
-	for _, entry in pairs(Bdc.active) do
-		Bdc.advance(entry, now, myPos)
+	for record, entry in pairs(Bdc.active) do
+		if not Owera.guard("bdc advance", Bdc.advance, entry, now, myPos) then
+			Bdc.active[record] = nil
+		end
 	end
 end
 
 ---Forget every cancel in progress.
 function Bdc.reset()
 	table.clear(Bdc.active)
+	-- A health reading from before a respawn or a pause would read as a hit.
+	Bdc.ownHealth = nil
 	for _, record in pairs(Enemies.byModel) do
 		record.bdcMove, record.bdcDash, record.bdcAt = nil, nil, nil
 	end
@@ -1985,7 +2115,7 @@ end
 ---@param record table
 ---@param instance Instance
 local function onMarker(record, instance)
-	SideDash.onMarker(record, instance)
+	Owera.guard("side dash marker", SideDash.onMarker, record, instance)
 	if not Settings.autoBlock or not Settings.markers or not record.ready or not record.alive then
 		return
 	end
@@ -2050,34 +2180,33 @@ local function onTrack(record, track)
 		return
 	end
 
-	SideDash.onTrack(record, track, id)
-	Bdc.onTrack(record, track, id)
+	Owera.guard("side dash track", SideDash.onTrack, record, track, id)
+	Owera.guard("bdc track", Bdc.onTrack, record, track, id)
 
 	-- Consecutive Block owns its move: a timed hold for it would keep block up past the last punch.
-	Moves.onTrack(record, track, id)
+	Owera.guard("moves track", Moves.onTrack, record, track, id)
 end
 
 ---Everything Auto Block does in one frame.
 ---@param now number
 ---@param myPos Vector3?
 function AutoBlock.step(now, myPos)
-	SideDash.step(now, myPos)
-	Bdc.step(now, myPos)
+	-- Side Dash M1 and BDC M1 are not stepped here: onPreSimulation is their only owner.
 	if #Timing.active > 0 then
-		Timing.step(now)
+		Owera.guard("timing", Timing.step, now)
 	end
 
 	if next(AutoBlock.afters) ~= nil then
-		stepAfters(now)
+		Owera.guard("m1 after block", stepAfters, now)
 	end
 
 	if next(AutoBlock.barrages) ~= nil then
-		stepBarrages(now, myPos)
+		Owera.guard("barrage", stepBarrages, now, myPos)
 	end
 
-	Moves.step(now, myPos)
-	Face.step(now)
-	Block.update(now)
+	Owera.guard("moves", Moves.step, now, myPos)
+	Owera.guard("face", Face.step, now)
+	Owera.guard("block", Block.update, now)
 end
 
 ---Let go of everything Auto Block holds.
@@ -2111,6 +2240,7 @@ function AutoBlock.release(record, now)
 	end
 
 	AutoBlock.afters[record] = nil
+	Bdc.active[record] = nil
 	local entry = AutoBlock.barrages[record]
 	if entry then
 		Block.cut(entry.owner, now, true)
@@ -2183,6 +2313,11 @@ end
 
 ---Listen to the fighters who are not ignored and stop listening to the ones who are, then redraw the list.
 function Whitelist.apply()
+	-- A friend check can answer after detach.
+	if Owera.detached then
+		return
+	end
+
 	local live = Enemies.live
 	if live then
 		for _, child in ipairs(live:GetChildren()) do
@@ -2249,10 +2384,88 @@ end
 
 -- Enemies.
 
+---Connect one fighter's listeners. Yields while its parts arrive.
+---@param model Instance
+---@param record table
+function Enemies.setup(model, record)
+	local humanoid = model:WaitForChild("Humanoid", 5)
+	local root = model:WaitForChild("HumanoidRootPart", 5)
+
+	-- Removed, or removed and added again, while waiting: this record no longer owns the model.
+	if Enemies.byModel[model] ~= record then
+		return
+	end
+
+	if not humanoid or not root or model == localPlayer.Character then
+		Enemies.remove(model)
+		return
+	end
+
+	record.humanoid = humanoid
+	record.root = root
+
+	local function listen(source)
+		local connection = source.AnimationPlayed:Connect(function(track)
+			Owera.guard("animation", onTrack, record, track)
+		end)
+		table.insert(record.connections, connection)
+		return connection
+	end
+
+	local animator = humanoid:FindFirstChildOfClass("Animator")
+	local first = listen(animator or humanoid)
+	if not animator then
+		table.insert(record.connections, humanoid.ChildAdded:Connect(function(child)
+			if child:IsA("Animator") and first then
+				-- The animator carries the humanoid's animation events too: one listener only, or every track is answered twice.
+				first:Disconnect()
+				first = nil
+				listen(child)
+			end
+		end))
+	end
+
+	table.insert(record.connections, model.DescendantAdded:Connect(function(instance)
+		Owera.guard("marker", onMarker, record, instance)
+	end))
+
+	-- A dead fighter keeps its record, so it is not added again, but nothing stays connected.
+	local function died()
+		record.alive = false
+		Enemies.disconnect(record)
+		AutoBlock.release(record, os.clock())
+	end
+	table.insert(record.connections, humanoid.Died:Connect(died))
+
+	-- A replaced humanoid or root would leave the record pointing at the old one.
+	table.insert(record.connections, model.ChildRemoved:Connect(function(child)
+		if child ~= humanoid and child ~= root then
+			return
+		end
+
+		task.defer(function()
+			if Enemies.byModel[model] == record then
+				Enemies.remove(model)
+				if Enemies.live and model.Parent == Enemies.live then
+					Enemies.add(model)
+				end
+			end
+		end)
+	end))
+
+	record.ready = true
+
+	-- Died does not fire again for a fighter that was already dead.
+	if humanoid.Health <= 0 then
+		died()
+	end
+end
+
 ---Start listening to a fighter.
 ---@param model Instance
 function Enemies.add(model)
-	if Enemies.byModel[model] or not model:IsA("Model") or playersService:GetPlayerFromCharacter(model) == localPlayer or Whitelist.hasModel(model) then
+	if Owera.detached or Enemies.byModel[model] or not model:IsA("Model") or model == localPlayer.Character
+		or playersService:GetPlayerFromCharacter(model) == localPlayer or Whitelist.hasModel(model) then
 		return
 	end
 
@@ -2260,47 +2473,19 @@ function Enemies.add(model)
 	Enemies.byModel[model] = record
 
 	task.spawn(function()
-		local humanoid = model:WaitForChild("Humanoid", 5)
-		local root = model:WaitForChild("HumanoidRootPart", 5)
-		if not record.alive or not humanoid or not root then
+		if not Owera.guard("enemy setup", Enemies.setup, model, record) and Enemies.byModel[model] == record then
 			Enemies.remove(model)
-			return
 		end
-
-		record.humanoid = humanoid
-		record.root = root
-
-		local function listen(source)
-			local connection = source.AnimationPlayed:Connect(function(track)
-				onTrack(record, track)
-			end)
-			table.insert(record.connections, connection)
-			return connection
-		end
-
-		local animator = humanoid:FindFirstChildOfClass("Animator")
-		local first = listen(animator or humanoid)
-		if not animator then
-			table.insert(record.connections, humanoid.ChildAdded:Connect(function(child)
-				if child:IsA("Animator") and first then
-					-- The animator carries the humanoid's animation events too: one listener only, or every track is answered twice.
-					first:Disconnect()
-					first = nil
-					listen(child)
-				end
-			end))
-		end
-
-		table.insert(record.connections, model.DescendantAdded:Connect(function(instance)
-			onMarker(record, instance)
-		end))
-		table.insert(record.connections, humanoid.Died:Connect(function()
-			record.alive = false
-			AutoBlock.release(record, os.clock())
-		end))
-
-		record.ready = true
 	end)
+end
+
+---@param record table
+function Enemies.disconnect(record)
+	for _, connection in ipairs(record.connections) do
+		connection:Disconnect()
+	end
+
+	table.clear(record.connections)
 end
 
 ---Stop listening to a fighter.
@@ -2312,19 +2497,17 @@ function Enemies.remove(model)
 	end
 
 	record.alive = false
-	AutoBlock.release(record, os.clock())
-	for _, connection in ipairs(record.connections) do
-		connection:Disconnect()
-	end
-
 	Enemies.byModel[model] = nil
+	Enemies.disconnect(record)
+	AutoBlock.release(record, os.clock())
 end
 
 ---Watch the folder the fighters stand in.
 function Enemies.start()
 	task.spawn(function()
 		local live = workspace:WaitForChild("Live", 15)
-		if not live then
+		-- Detach can happen during the wait.
+		if not live or Owera.detached then
 			return
 		end
 
@@ -2571,6 +2754,69 @@ function Gui.panel(page, title, column)
 	})
 
 	return body
+end
+
+---A heading above the panels of one feature, in one column of a page.
+---@param page table
+---@param text string
+---@param column number
+---@return Frame
+function Gui.heading(page, text, column)
+	local parent = page.columns[page.wide and 1 or column]
+	local row = create("Frame", { Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1, LayoutOrder = Gui.nextOrder(parent) }, parent)
+	label(row, {
+		Position = UDim2.fromOffset(4, 0),
+		Size = UDim2.new(1, -8, 1, 0),
+		Text = string.upper(text),
+		TextColor3 = COLORS.dim,
+		Font = Enum.Font.GothamBold,
+		TextSize = 10,
+	})
+
+	return row
+end
+
+---A row of buttons of which one is picked at a time. `onPick` runs with the index of the one pressed; the
+---returned function picks one from code.
+---@param body Frame
+---@param names string[]
+---@param onPick function
+---@return function pick
+function Gui.segment(body, names, onPick)
+	local row = create("Frame", { Size = UDim2.new(1, 0, 0, 38), BackgroundTransparency = 1, LayoutOrder = Gui.nextOrder(body) }, body)
+	create("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), PaddingTop = UDim.new(0, 5), PaddingBottom = UDim.new(0, 5) }, row)
+	create("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, row)
+
+	local buttons = {}
+	local function pick(index)
+		for position, button in ipairs(buttons) do
+			local on = position == index
+			ease(button, { BackgroundColor3 = on and COLORS.accent or COLORS.field, TextColor3 = on and COLORS.ink or COLORS.text })
+		end
+
+		onPick(index)
+	end
+
+	for index, name in ipairs(names) do
+		local button = create("TextButton", {
+			Size = UDim2.new(1 / #names, -6 * (#names - 1) / #names, 1, 0),
+			BackgroundColor3 = COLORS.field,
+			BorderSizePixel = 0,
+			Text = name,
+			TextColor3 = COLORS.text,
+			Font = Enum.Font.GothamMedium,
+			TextSize = 12,
+			AutoButtonColor = false,
+			LayoutOrder = index,
+		}, row)
+		corner(button, 6)
+		connect(button.MouseButton1Click, function()
+			pick(index)
+		end)
+		buttons[index] = button
+	end
+
+	return pick
 end
 
 ---A row with a title and a small line under it. `left` is the space before the text and `right` the space kept for
@@ -2904,12 +3150,11 @@ function Gui.button(body, text, callback)
 	return Gui.buttons(body, { { text, callback } })[1]
 end
 
----Add a tab to the header. Its first sub page is returned; `wide` pages have one column across the whole width.
+---Add a tab to the header with one page of two columns; a `wide` page has one column across the whole width.
 ---@param name string
----@param subName string?
 ---@param wide boolean?
----@return table
-function Gui.addTab(name, subName, wide)
+---@return table page
+function Gui.addTab(name, wide)
 	local button = create("TextButton", {
 		Size = UDim2.new(1, 0, 0, 32),
 		BackgroundColor3 = COLORS.accent,
@@ -2945,25 +3190,6 @@ function Gui.addTab(name, subName, wide)
 		end
 	end)
 
-	local subBar = create("Frame", { Position = UDim2.fromOffset(Gui.sideWidth, 44), Size = UDim2.new(1, -Gui.sideWidth, 0, 28), BackgroundTransparency = 1, Visible = false }, Gui.window)
-	create("UIPadding", { PaddingLeft = UDim.new(0, 16) }, subBar)
-	create("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 18), SortOrder = Enum.SortOrder.LayoutOrder }, subBar)
-
-	local tab = { name = name, button = button, bar = bar, subBar = subBar, subs = {}, wide = wide }
-	table.insert(Gui.tabs, tab)
-	connect(button.MouseButton1Click, function()
-		Gui.select(name)
-	end)
-
-	return Gui.addSub(tab, subName or name)
-end
-
----Add a sub page to a tab: a heading under the header and a page of two columns.
----@param tab table The tab, or one of its pages.
----@param name string
----@return table
-function Gui.addSub(tab, name)
-	tab = tab.tab or tab
 	local scroller = create("ScrollingFrame", {
 		Position = UDim2.fromOffset(Gui.sideWidth + 12, 48),
 		Size = UDim2.new(1, -(Gui.sideWidth + 24), 1, -80),
@@ -2977,10 +3203,10 @@ function Gui.addSub(tab, name)
 	}, Gui.window)
 
 	local columns = {}
-	for index = 1, tab.wide and 1 or 2 do
+	for index = 1, wide and 1 or 2 do
 		local column = create("Frame", {
-			Position = tab.wide and UDim2.new() or UDim2.new((index - 1) * 0.5, index == 2 and 4 or 0, 0, 0),
-			Size = tab.wide and UDim2.new(1, -4, 0, 0) or UDim2.new(0.5, -4, 0, 0),
+			Position = wide and UDim2.new() or UDim2.new((index - 1) * 0.5, index == 2 and 4 or 0, 0, 0),
+			Size = wide and UDim2.new(1, -4, 0, 0) or UDim2.new(0.5, -4, 0, 0),
 			AutomaticSize = Enum.AutomaticSize.Y,
 			BackgroundTransparency = 1,
 		}, scroller)
@@ -2988,41 +3214,13 @@ function Gui.addSub(tab, name)
 		columns[index] = column
 	end
 
-	local text = create("TextButton", {
-		Size = UDim2.fromOffset(0, 28),
-		AutomaticSize = Enum.AutomaticSize.X,
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		Text = name,
-		TextColor3 = COLORS.dim,
-		Font = Enum.Font.GothamMedium,
-		TextSize = 12,
-		AutoButtonColor = false,
-		LayoutOrder = #tab.subs + 1,
-	}, tab.subBar)
-	local line = create("Frame", { Position = UDim2.new(0, 0, 1, -3), Size = UDim2.new(1, 0, 0, 2), BackgroundColor3 = COLORS.accent, BorderSizePixel = 0, Visible = false }, text)
-	corner(line, 1)
-
-	local page = { name = name, tab = tab, wide = tab.wide, scroller = scroller, columns = columns, text = text, line = line }
-	table.insert(tab.subs, page)
-	connect(text.MouseButton1Click, function()
-		Gui.selectSub(tab, page)
+	local page = { name = name, wide = wide, scroller = scroller, columns = columns }
+	table.insert(Gui.tabs, { name = name, button = button, bar = bar, page = page })
+	connect(button.MouseButton1Click, function()
+		Gui.select(name)
 	end)
 
 	return page
-end
-
----Show one sub page of a tab.
----@param tab table
----@param page table
-function Gui.selectSub(tab, page)
-	tab.current = page
-	for _, sub in ipairs(tab.subs) do
-		local selected = sub == page
-		sub.scroller.Visible = selected
-		sub.line.Visible = selected
-		ease(sub.text, { TextColor3 = selected and COLORS.ink or COLORS.dim })
-	end
 end
 
 ---Show one tab.
@@ -3030,20 +3228,10 @@ end
 function Gui.select(name)
 	for _, tab in ipairs(Gui.tabs) do
 		local selected = tab.name == name
-		local sections = #tab.subs > 1
 		ease(tab.button, { BackgroundTransparency = selected and 0.82 or 1, TextColor3 = selected and COLORS.ink or COLORS.dim })
 		tab.bar.Visible = selected
-		tab.subBar.Visible = selected and sections
-		for _, sub in ipairs(tab.subs) do
-			sub.scroller.Position = UDim2.fromOffset(Gui.sideWidth + 12, sections and 76 or 48)
-			sub.scroller.Size = UDim2.new(1, -(Gui.sideWidth + 24), 1, sections and -108 or -80)
-			if not selected then
-				sub.scroller.Visible = false
-			end
-		end
-
+		tab.page.scroller.Visible = selected
 		if selected then
-			Gui.selectSub(tab, tab.current or tab.subs[1])
 			Gui.footer.Text = tab.name
 		end
 	end
@@ -3231,8 +3419,11 @@ function Gui.build()
 		return value .. " ms"
 	end
 
-	local combat = Gui.addTab("Combat", "Auto Block")
-	local main = Gui.panel(combat, "Auto Block", 1)
+	local combat = Gui.addTab("Combat")
+
+	-- Auto Block: its switches, then every slider in one settings panel.
+	Gui.heading(combat, "Auto Block", 1)
+	local main = Gui.panel(combat, "Options", 1)
 	Gui.toggle(main, "Auto Block", "Block an enemy's move the moment it shows", "autoBlock")
 	Gui.keybind(main, "Toggle key", nil, "keyAutoBlock")
 	Gui.toggle(main, "Markers", "Answer what the game puts on a fighter", "markers")
@@ -3242,49 +3433,71 @@ function Gui.build()
 	Gui.toggle(main, "Barrage block", "Hold block through a barrage", "barrageBlock")
 	Gui.toggle(main, "Dash predict", "Block dashes coming at you", "dashPredict")
 
-	local ranges = Gui.panel(combat, "Ranges and timing", 2)
+	local ranges = Gui.panel(combat, "Settings", 1)
 	Gui.slider(ranges, "Block range", "Any M1 inside it is blocked", "blockRange", 5, 20, 1, studs)
 	Gui.slider(ranges, "Chase range", "M1s from enemies coming at you", "chaseRange", 9, 30, 1, studs)
 	Gui.slider(ranges, "Hold", "How long block stays up for an M1", "blockHold", 100, 500, 10, milliseconds)
 	Gui.slider(ranges, "Ping lead cap", "The furthest ahead ping compensation looks", "lagMax", 0, 200, 10, milliseconds)
 
-	local dashes = Gui.addSub(combat, "Side Dash M1")
-	local side = Gui.panel(dashes, "Side Dash M1", 1)
-	Gui.toggle(side, "Side Dash M1", "M1 a side dash the moment it starts, close or far", "sideM1")
-	Gui.keybind(side, "Toggle key", nil, "keySideM1")
-
-	local close = Gui.panel(dashes, "Close", 1)
-	Gui.toggle(close, "Close mode", "Any side dash this near is answered, aimed or not", "closeMode")
-	Gui.slider(close, "Close range", "How near counts as close", "closeRange", 3, 40, 1, studs)
-	Gui.slider(close, "Close delay", "Wait before the M1, 0 is the same frame", "closeDelay", 0, 300, 10, milliseconds)
-
-	local far = Gui.panel(dashes, "Far", 2)
-	Gui.toggle(far, "Far mode", "A side dash coming your way from further off", "farMode")
-	Gui.slider(far, "Far range", "How far off a dash is answered", "farRange", 10, 60, 1, studs)
-	Gui.slider(far, "Far delay", "Wait before the M1, 0 is the same frame", "farDelay", 0, 300, 10, milliseconds)
-
-	local moves = Gui.addSub(combat, "Moves")
-	local shove = Gui.panel(moves, "Shove M1", 1)
-	Gui.toggle(shove, "Shove M1", "M1 a shove the moment it starts at you", "shoveM1")
-	Gui.slider(shove, "Delay", "Wait before the M1", "shoveDelay", 50, 400, 10, milliseconds)
-
-	local bdc = Gui.panel(moves, "BDC M1", 1)
-	Gui.toggle(bdc, "BDC M1", "M1 the moment a backdash cancel starts", "bdcM1")
-	Gui.keybind(bdc, "Toggle key", nil, "keyBdcM1")
-	Gui.slider(bdc, "Reach", "M1 only when the enemy will be this close as it lands", "bdcReach", 4, 30, 1, studs)
-
-	local consec = Gui.panel(moves, "Consecutive Block", 2)
+	-- Consecutive Block.
+	Gui.heading(combat, "Consecutive Block", 1)
+	local consec = Gui.panel(combat, "Options", 1)
 	Gui.toggle(consec, "Consecutive Block", "Block while a set of punches lasts, let go when it ends", "consecBlock")
 	Gui.slider(consec, "Block chance", "Chance to answer a set of punches", "consecChance", 0, 100, 5, function(value)
 		return value .. "%"
 	end)
+	Gui.slider(consec, "Fixed range", "Block only while the punches are this close", "consecRange", 4, 20, 1, studs)
+
+	-- Side Dash M1: the switch, then Close and Far in one panel. Each mode keeps its own settings; the buttons
+	-- only choose which of the two is shown.
+	Gui.heading(combat, "Side Dash M1", 2)
+	local side = Gui.panel(combat, "Options", 2)
+	Gui.toggle(side, "Side Dash M1", "M1 a side dash the moment it starts, close or far", "sideM1")
+	Gui.keybind(side, "Toggle key", nil, "keySideM1")
+
+	local modes = Gui.panel(combat, "Modes", 2)
+	local closeBody, farBody
+	local pickMode = Gui.segment(modes, { "Close", "Far" }, function(index)
+		closeBody.Visible = index == 1
+		farBody.Visible = index == 2
+	end)
+
+	local function modeBody()
+		local body = create("Frame", { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = Gui.nextOrder(modes) }, modes)
+		create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, body)
+		return body
+	end
+
+	closeBody = modeBody()
+	Gui.toggle(closeBody, "Close mode", "Any side dash this near is answered, aimed or not", "closeMode")
+	Gui.slider(closeBody, "Close range", "How near counts as close", "closeRange", 3, 40, 1, studs)
+	Gui.slider(closeBody, "Close delay", "Wait before the M1, 0 is the same frame", "closeDelay", 0, 300, 10, milliseconds)
+
+	farBody = modeBody()
+	Gui.toggle(farBody, "Far mode", "A side dash coming your way from further off", "farMode")
+	Gui.slider(farBody, "Far range", "How far off a dash is answered", "farRange", 10, 60, 1, studs)
+	Gui.slider(farBody, "Far delay", "Wait before the M1, 0 is the same frame", "farDelay", 0, 300, 10, milliseconds)
+	pickMode(1)
+
+	-- Shove M1.
+	Gui.heading(combat, "Shove M1", 2)
+	local shove = Gui.panel(combat, "Options", 2)
+	Gui.toggle(shove, "Shove M1", "M1 a shove the moment it starts at you", "shoveM1")
+	Gui.slider(shove, "Delay", "Wait before the M1", "shoveDelay", 50, 400, 10, milliseconds)
+
+	-- BDC M1.
+	Gui.heading(combat, "BDC M1", 2)
+	local bdc = Gui.panel(combat, "Options", 2)
+	Gui.toggle(bdc, "BDC M1", "M1 the moment a backdash cancel starts", "bdcM1")
+	Gui.keybind(bdc, "Toggle key", nil, "keyBdcM1")
+	Gui.slider(bdc, "Reach", "M1 only when the enemy will be this close as it lands", "bdcReach", 4, 30, 1, studs)
 
 	-- Comp.
 	local tenths = function(value)
 		return string.format("%.1f s", value / 10)
 	end
 
-	local compTab = Gui.addTab("Comp", "Loop Dash")
+	local compTab = Gui.addTab("Comp")
 	local loopV2 = Gui.panel(compTab, "Loop Dash V2", 1)
 	Gui.toggle(loopV2, "Loop Dash V2", "After your uppercut, jump, dash and lock onto the nearest enemy", "loopV2")
 	Gui.toggle(loopV2, "Jump assist", "A higher, surer jump", "loopV2Jump")
@@ -3300,7 +3513,7 @@ function Gui.build()
 	end)
 
 	-- Timings: the side dash log, nothing else.
-	local timings = Gui.addTab("Timings", "Side Dash", true)
+	local timings = Gui.addTab("Timings", true)
 	local logBody = Gui.panel(timings, "Side Dash log", 1)
 	Gui.toggle(logBody, "Log side dash timings", "One line per side dash: decide, send, hit and ping", "timingLog")
 
@@ -3363,7 +3576,7 @@ function Gui.build()
 	redrawLog()
 
 	-- Whitelist: players the features ignore.
-	local whitelist = Gui.addTab("Whitelist", "Players")
+	local whitelist = Gui.addTab("Whitelist")
 
 	local friendBody = Gui.panel(whitelist, "Friends", 1)
 	Gui.toggle(friendBody, "Friend check", "Ignore everyone on your friends list", "whitelistFriends")
@@ -3458,7 +3671,7 @@ function Gui.build()
 	Whitelist.redraw()
 
 	-- Settings.
-	local settings = Gui.addTab("Settings", "General")
+	local settings = Gui.addTab("Settings")
 	local menu = Gui.panel(settings, "Menu", 1)
 	Gui.keybind(menu, "Menu key", nil, "keyMenu")
 	local confirming = false
@@ -3549,11 +3762,7 @@ local function keyOf(name)
 		return nil
 	end
 
-	local ok, key = pcall(function()
-		return Enum.KeyCode[value]
-	end)
-
-	return ok and key or nil
+	return Config.keys[value]
 end
 
 ---The one input listener: rebinding, the menu key and the auto block key.
@@ -3606,7 +3815,8 @@ local Comp = {
 	added = nil,
 	checker = nil,
 	blocked = false,
-	loop = { busy = false, jumpReady = true, lock = nil },
+	-- run identifies the one current loop dash; rotation is the AutoRotate value it has to give back.
+	loop = { busy = false, jumpReady = true, lock = nil, run = 0, rotation = nil },
 }
 
 ---Your character's parts, or nil while one is missing.
@@ -3818,36 +4028,71 @@ function Comp.assistJump(humanoid, root)
 	end)
 end
 
+---Give back the AutoRotate value the loop dash took. While Face holds rotation, Face gives it back instead.
+function Comp.restoreRotation()
+	local held = Comp.loop.rotation
+	Comp.loop.rotation = nil
+	if not held or not held.humanoid.Parent then
+		return
+	end
+
+	if Face.restore then
+		Face.was = held.value
+	else
+		held.humanoid.AutoRotate = held.value
+	end
+end
+
+---End the current loop dash now. Its thread sees a stale run number and touches nothing more.
+function Comp.cancel()
+	local loop = Comp.loop
+	loop.run += 1
+	loop.busy = false
+	if loop.lock then
+		loop.lock()
+		loop.lock = nil
+	end
+
+	Comp.restoreRotation()
+end
+
 ---The whole Loop Dash V2: after the uppercut, wait, jump, dash, then lock on to the nearest enemy.
 function Comp.runLoop()
 	local loop = Comp.loop
-	if loop.busy or not Settings.loopV2 or Comp.blocked then
+	local character = localPlayer.Character
+	if Comp.off or loop.busy or not character or not Settings.loopV2 or Comp.blocked then
 		return
 	end
 
 	loop.busy = true
-
-	local function enabled()
-		return Settings.loopV2 and not Comp.off
-	end
+	loop.run += 1
+	local run = loop.run
 
 	local function live()
-		return enabled() and not Comp.blocked
+		if run ~= loop.run or Comp.off or not Settings.loopV2 or Comp.blocked or localPlayer.Character ~= character then
+			return false
+		end
+
+		local _, humanoid = Comp.parts()
+		return humanoid ~= nil
 	end
 
-	local _, humanoid, root = Comp.parts()
-	local autoRotate = humanoid and humanoid.AutoRotate
-	local ok, err = pcall(function()
+	local ok, err = xpcall(function()
 		if not live() or not Comp.wait(Settings.loopV2Delay / 10, live) then
 			return
 		end
 
-		_, humanoid, root = Comp.parts()
+		local _, humanoid, root = Comp.parts()
 		if not humanoid then
 			return
 		end
 
-		autoRotate = humanoid.AutoRotate
+		local value = humanoid.AutoRotate
+		if Face.restore then
+			value = Face.was
+		end
+
+		loop.rotation = { humanoid = humanoid, value = value }
 		humanoid.AutoRotate = false
 
 		if Settings.loopV2Jump then
@@ -3869,23 +4114,27 @@ function Comp.runLoop()
 
 		-- The character stays unturned by the game for as long as the lock holds.
 		Comp.wait(math.max(LOOP_LOCK, 1.2), live)
-	end)
+	end, debug.traceback)
+
+	if not ok then
+		warn("[owera] loop dash v2: " .. tostring(err))
+	end
+
+	-- Cancelled: cancel() has cleaned up, and the shared state may belong to a newer run.
+	if run ~= loop.run then
+		return
+	end
 
 	if loop.lock then
 		loop.lock()
 		loop.lock = nil
 	end
 
-	if humanoid and humanoid.Parent and autoRotate ~= nil then
-		humanoid.AutoRotate = autoRotate
-	end
-
-	if not ok then
-		warn("[owera] loop dash v2: " .. tostring(err))
-	end
-
+	Comp.restoreRotation()
 	task.delay(LOOP_REST, function()
-		loop.busy = false
+		if run == loop.run then
+			loop.busy = false
+		end
 	end)
 end
 
@@ -3902,7 +4151,16 @@ local function compHook(character)
 		return
 	end
 
+	-- A second hook may have connected while this one waited.
+	if Comp.animation then
+		Comp.animation:Disconnect()
+	end
+
 	Comp.animation = humanoid.AnimationPlayed:Connect(function(track)
+		if localPlayer.Character ~= character then
+			return
+		end
+
 		local animation = track.Animation
 		local id = animation and animation.AnimationId
 		if not id then
@@ -3920,7 +4178,9 @@ function Comp.start()
 	Comp.off = false
 
 	Comp.added = localPlayer.CharacterAdded:Connect(function(character)
-		Comp.loop.busy = false
+		Comp.cancel()
+		-- Our own model can reach the fighter list before Player.Character names it.
+		Enemies.remove(character)
 		task.spawn(compHook, character)
 	end)
 
@@ -3939,7 +4199,9 @@ function Comp.start()
 		elapsed += dt
 		if elapsed >= 0.12 then
 			elapsed = 0
-			Comp.blocked = Comp.scanBlock()
+			Owera.guard("block scan", function()
+				Comp.blocked = Comp.scanBlock()
+			end)
 		end
 	end)
 
@@ -3956,18 +4218,8 @@ function Comp.reset()
 		end
 	end
 
-	local loop = Comp.loop
-	if loop.lock then
-		loop.lock()
-		loop.lock = nil
-	end
-
-	loop.busy = false
-
-	local _, humanoid = Comp.parts()
-	if humanoid and not shiftLocked() then
-		humanoid.AutoRotate = true
-	end
+	Comp.cancel()
+	Comp.blocked = false
 end
 
 -- Lifecycle.
@@ -3976,49 +4228,47 @@ end
 ---@param dt number
 local function onHeartbeat(dt)
 	local now = os.clock()
-	local ok, message = pcall(AutoBlock.step, now, getSelf())
-	if not ok and now - (Owera.errorAt or 0) > 5 then
-		Owera.errorAt = now
-		warn("[owera] auto block: " .. tostring(message))
-	end
-
-	Gui.tick(now)
+	Owera.guard("auto block", function()
+		AutoBlock.step(now, getSelf())
+	end)
+	Owera.guard("gui", Gui.tick, now)
 end
 
----Side dash M1 and the turn toward the dasher run before the physics step as well, so a dash is answered a frame sooner.
+---The only place Side Dash M1 and BDC M1 are stepped: once a frame, before physics, so a dash is answered early.
+---Face also turns here, ahead of physics, as well as on Heartbeat; setting the same facing twice is harmless.
 ---@param dt number
 local function onPreSimulation(dt)
-	if not Settings.sideM1 and not Settings.bdcM1 then
+	local now = os.clock()
+	local myPos = getSelf()
+	Owera.guard("side dash", SideDash.step, now, myPos)
+	Owera.guard("bdc", Bdc.step, now, myPos)
+	if Settings.sideM1 or Settings.bdcM1 then
+		Owera.guard("face", Face.step, now)
+	end
+end
+
+---Let go of everything and remove the script. Each step is isolated so one failure cannot leave the rest running.
+function Owera.detach()
+	if Owera.detached then
 		return
 	end
 
-	local now = os.clock()
-	local ok, message = pcall(function()
-		local myPos = getSelf()
-		SideDash.step(now, myPos)
-		Bdc.step(now, myPos)
-		Face.step(now)
-	end)
-	if not ok and now - (Owera.errorAt or 0) > 5 then
-		Owera.errorAt = now
-		warn("[owera] side dash: " .. tostring(message))
-	end
-end
-
----Let go of everything and remove the script.
-function Owera.detach()
+	Owera.detached = true
 	for _, connection in ipairs(connections) do
 		connection:Disconnect()
 	end
 
 	table.clear(connections)
 	for model in pairs(Enemies.byModel) do
-		Enemies.remove(model)
+		Owera.guard("detach enemy", Enemies.remove, model)
 	end
 
-	AutoBlock.reset()
-	Comp.reset()
-	Config.save()
+	Owera.guard("detach auto block", AutoBlock.reset)
+	Owera.guard("detach face", Face.stop)
+	Owera.guard("detach block", Block.reset)
+	Owera.guard("detach comp", Comp.reset)
+	Owera.guard("detach config", Config.save)
+	Config.closed = true
 	if Gui.gui then
 		Gui.gui:Destroy()
 	end
@@ -4048,7 +4298,8 @@ local function initialize()
 	connect(runService.PreSimulation, onPreSimulation)
 	connect(runService.Heartbeat, onHeartbeat)
 	connect(localPlayer.CharacterRemoving, function()
-		AutoBlock.reset()
+		Owera.guard("respawn comp", Comp.cancel)
+		Owera.guard("respawn auto block", AutoBlock.reset)
 	end)
 
 	Whitelist.start()
